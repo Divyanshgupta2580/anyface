@@ -6,6 +6,10 @@ Questions and early ideas go in [Discussions](https://github.com/Tejo0507/anyfac
 
 ## Set up
 
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Tejo0507/anyface)
+Or skip the local setup: open the repo in GitHub Codespaces and the dev container installs everything for you.
+
+
 ```text
 git clone https://github.com/Tejo0507/anyface
 cd anyface
