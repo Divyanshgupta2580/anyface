@@ -167,3 +167,18 @@ def test_reload_is_refused_with_mcp():
     with pytest.raises(SystemExit):
         parse_server_options(["--mcp", "--reload"], "app")
     assert parse_server_options(["--web", "--reload"], "app").reload
+
+
+def test_cors_origin_needs_the_api_and_no_wildcard_with_a_token():
+    import pytest
+
+    from anyface.app import parse_server_options
+
+    options = parse_server_options(
+        ["--api", "--cors-origin", "http://localhost:5173", "--cors-origin", "https://myapp.example"], "app"
+    )
+    assert options.cors_origin == ["http://localhost:5173", "https://myapp.example"]
+    with pytest.raises(SystemExit):
+        parse_server_options(["--mcp", "--cors-origin", "http://localhost:5173"], "app")
+    with pytest.raises(SystemExit):
+        parse_server_options(["--api", "--cors-origin", "*", "--token-env"], "app")

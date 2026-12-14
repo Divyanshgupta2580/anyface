@@ -160,6 +160,14 @@ curl -X POST http://127.0.0.1:8000/resize \
 # {"result": "photo-400px.jpg"}
 ```
 
+A browser app on another origin, such as a React app on `localhost:5173`, can call the REST API when you name its origin with the repeatable `--cors-origin` option:
+
+```bash
+python app.py --api --cors-origin http://localhost:5173 --cors-origin https://myapp.example
+```
+
+Only the named origins get CORS headers, and `Authorization` and `Content-Type` are allowed so `--token-env` keeps working from the browser. Without the option no CORS headers are sent. A wildcard `*` is accepted only when no token is set.
+
 Both the web form and the REST API serve `GET /health` for Docker, Kubernetes and load balancer checks. It returns `{"status": "ok"}` with status 200, works with or without a token, and does not call any user function.
 
 ### Connecting an MCP client

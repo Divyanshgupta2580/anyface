@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- `--cors-origin ORIGIN` (repeatable) lets browser apps on the named origins call the REST API, with `Authorization` and `Content-Type` allowed. No CORS headers are sent without it, and a wildcard `*` is refused together with `--token-env` (#42).
 - `Decimal` and `UUID` parameters are supported in every interface. Both travel as JSON strings, so a money value keeps its exact decimal form instead of a float's rounding. Non-finite values such as `NaN` and `Infinity` are refused with a clear error. Thanks to @Hadikashif456 (#62).
 
 ## [0.3.0] - 2026-12-11

@@ -73,7 +73,17 @@ class App:
         if options.web and options.api:
             from anyface.combined import serve_web_and_api
 
-            serve_web_and_api(specs, title, options.host, options.port, token, command, options.token_env, options.open)
+            serve_web_and_api(
+                specs,
+                title,
+                options.host,
+                options.port,
+                token,
+                command,
+                options.token_env,
+                options.open,
+                options.cors_origin,
+            )
         elif options.web:
             from anyface.web import serve_web
 
@@ -81,7 +91,7 @@ class App:
         elif options.api:
             from anyface.rest import serve_api
 
-            serve_api(specs, title, options.host, options.port, token, options.open)
+            serve_api(specs, title, options.host, options.port, token, options.open, options.cors_origin)
         else:
             from anyface.mcp_server import serve_mcp
 
@@ -104,6 +114,13 @@ def parse_server_options(argv: list[str], prog: str) -> argparse.Namespace:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument(
+        "--cors-origin",
+        action="append",
+        default=[],
+        metavar="ORIGIN",
+        help="allow browser apps on ORIGIN to call the REST API; repeat for several origins",
+    )
+    parser.add_argument(
         "--token-env",
         nargs="?",
         const=DEFAULT_TOKEN_ENV,
@@ -121,4 +138,8 @@ def parse_server_options(argv: list[str], prog: str) -> argparse.Namespace:
         parser.error("--mcp runs on its own; --web and --api can be combined.")
     if options.mcp and options.token_env:
         parser.error("--token-env protects --web and --api; an MCP server over stdio is already private.")
+    if options.cors_origin and not options.api:
+        parser.error("--cors-origin works with --api; the web form and MCP have no cross-origin callers.")
+    if "*" in options.cors_origin and options.token_env:
+        parser.error("--cors-origin '*' cannot be combined with --token-env; name each origin instead.")
     return options

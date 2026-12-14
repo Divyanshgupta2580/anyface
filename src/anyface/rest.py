@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import traceback
+from collections.abc import Sequence
 from typing import Any
 
 from anyface.output import to_jsonable
@@ -10,14 +11,32 @@ from anyface.spec import ConversionError, FunctionSpec
 INSTALL_HINT = 'The REST API needs extra packages. Install them with: pip install "anyface-py[api]"'
 
 
-def create_api(specs: list[FunctionSpec], title: str, bind_host: str = "127.0.0.1", token: str | None = None) -> Any:
+def create_api(
+    specs: list[FunctionSpec],
+    title: str,
+    bind_host: str = "127.0.0.1",
+    token: str | None = None,
+    cors_origins: Sequence[str] | None = None,
+) -> Any:
     try:
         from fastapi import Depends, FastAPI, Request
         from fastapi.responses import JSONResponse, RedirectResponse
     except ImportError as error:
         raise SystemExit(INSTALL_HINT) from error
 
+    if cors_origins and "*" in cors_origins and token:
+        raise ValueError("A wildcard CORS origin cannot be combined with a token; name each origin instead.")
+
     api = FastAPI(title=title)
+    if cors_origins:
+        from fastapi.middleware.cors import CORSMiddleware
+
+        api.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(cors_origins),
+            allow_methods=["GET", "HEAD", "POST", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type"],
+        )
     allowed_hosts = trusted_hosts(bind_host)
 
     @api.middleware("http")
@@ -99,10 +118,11 @@ def serve_api(
     port: int,
     token: str | None = None,
     open_browser: bool = False,
+    cors_origins: Sequence[str] | None = None,
 ) -> None:
     from anyface.web import local_url
 
-    app = create_api(specs, title, bind_host=host, token=token)
+    app = create_api(specs, title, bind_host=host, token=token, cors_origins=cors_origins)
     warn_if_public(host, "REST API", protected=token is not None)
     print(f"anyface: REST API running at http://{host}:{port}  (docs at /docs, Ctrl+C to stop)")
     run_server(app, host, port, open_url=local_url(host, port) + "/docs" if open_browser else None)
