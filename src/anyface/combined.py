@@ -7,7 +7,16 @@ from typing import Any
 from anyface.rest import create_api, run_server
 from anyface.security import warn_if_public
 from anyface.spec import FunctionSpec
-from anyface.web import MAX_BODY_BYTES, SECURITY_HEADERS, Response, WebApp, display_host, local_url, message_page
+from anyface.web import (
+    MAX_BODY_BYTES,
+    SECURITY_HEADERS,
+    Response,
+    WebApp,
+    check_port_free,
+    display_host,
+    local_url,
+    message_page,
+)
 
 API_PREFIX = "/api"
 
@@ -108,6 +117,7 @@ def serve_web_and_api(
     token_env: str | None = None,
     open_browser: bool = False,
 ) -> None:
+    check_port_free(host, port)
     api = create_api(specs, title, bind_host=host, token=token)
     api_url = local_url(host, port) + API_PREFIX
     web = WebApp(specs, title, bind_host=host, token=token, command=command, api_url=api_url, token_env=token_env)
