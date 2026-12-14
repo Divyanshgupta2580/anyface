@@ -299,6 +299,8 @@ class WebApp:
                 return None
             return saved if param.kind == "list" else saved[0]
 
+        if param.kind == "list" and param.item_kind == "choice":
+            return fields.get(param.name) or None
         text = first(fields, param.name)
         if param.kind == "list":
             lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -472,8 +474,33 @@ def render_field(param: Param, fields: Fields, error: str | None, submitted: boo
         control = f'<input type="checkbox" id="{name}" name="{name}"{accessibility}{" checked" if checked else ""}>'
         return f'<div class="field checkbox"><label for="{name}">{control} {label}</label>{help_html}{error_html}</div>'
 
+    if param.kind == "list" and param.item_kind == "choice":
+        control = render_choice_list(param, fields, submitted, accessibility)
+        return (
+            f'<div class="field"><span class="field-label">{label}{marker}</span>{help_html}{control}{error_html}</div>'
+        )
     control = render_control(param, current_text(param, fields), accessibility)
     return f'<div class="field"><label for="{name}">{label}{marker}</label>{help_html}{control}{error_html}</div>'
+
+
+def render_choice_list(param: Param, fields: Fields, submitted: bool, accessibility: str = "") -> str:
+    # One checkbox per choice; after a failed submit the ticked boxes stay ticked.
+    if submitted:
+        selected = set(fields.get(param.name, []))
+    elif isinstance(param.default, (list, tuple, set, frozenset)):
+        selected = {choice_label(item) for item in param.default}
+    else:
+        selected = set()
+    name = escape(param.name)
+    boxes = []
+    for label in param.choice_labels:
+        box_id = escape(f"{param.name}-{label}")
+        checked = " checked" if label in selected else ""
+        boxes.append(
+            f'<label class="choice" for="{box_id}"><input type="checkbox" id="{box_id}" name="{name}" '
+            f'value="{escape(label)}"{accessibility}{checked}> {escape(label)}</label>'
+        )
+    return "".join(boxes)
 
 
 def render_control(param: Param, text: str, accessibility: str = "") -> str:
@@ -508,7 +535,9 @@ def current_text(param: Param, fields: Fields) -> str:
     if param.required or param.default is None:
         return ""
     if param.kind == "list":
-        return "\n".join(map(str, param.default))
+        return "\n".join(
+            item.isoformat() if hasattr(item, "isoformat") else choice_label(item) for item in param.default
+        )
     if param.kind in ("date", "datetime") and isinstance(param.default, param.base_type):
         if param.kind == "datetime":
             if param.default.utcoffset() is not None or param.default.microsecond % 1000:

@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- `list[Literal[...]]`, `list[Enum]`, `list[date]` and `list[datetime]` parameters work in the CLI, web form, REST API and MCP tools. A list of choices is a set of checkboxes in the web form, and its JSON schema is an array with an `enum` on its items (#44).
 - `Decimal` and `UUID` parameters are supported in every interface. Both travel as JSON strings, so a money value keeps its exact decimal form instead of a float's rounding. Non-finite values such as `NaN` and `Infinity` are refused with a clear error. Thanks to @Hadikashif456 (#62).
 
 ## [0.3.0] - 2026-12-11

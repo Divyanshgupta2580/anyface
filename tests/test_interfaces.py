@@ -715,3 +715,75 @@ def test_web_result_hides_commands_for_uploaded_files():
     with closing(WebApp(specs, "Tools", command=["python", "app.py"], api_url="http://127.0.0.1:8000/api")) as web:
         page = web.handle_post("/run/line_count", f"multipart/form-data; boundary={boundary}", body).body.decode()
         assert '"lines": 1' in unescape(page) and "Run it again" not in page
+
+
+def test_lists_of_choices_and_dates_in_every_interface(capsys):
+    from fastapi.testclient import TestClient
+
+    from anyface.mcp_server import create_mcp
+    from anyface.rest import create_api
+
+    app = App()
+
+    @app
+    def tag(
+        labels: list[Literal["bug", "docs", "feature"]],
+        cases: list[Case] = (Case.upper,),
+        days: list[date] = (),
+        stamps: list[datetime] = (),
+    ) -> dict:
+        return {
+            "labels": labels,
+            "cases": [case.name for case in cases],
+            "days": [day.isoformat() for day in days],
+            "stamps": [stamp.isoformat() for stamp in stamps],
+        }
+
+    result = app.run(["bug", "docs", "--cases", "lower", "--days", "2026-12-08", "--stamps", "2026-12-08T14:30Z"])
+    assert result == {
+        "labels": ["bug", "docs"],
+        "cases": ["lower"],
+        "days": ["2026-12-08"],
+        "stamps": ["2026-12-08T14:30:00+00:00"],
+    }
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        app.run(["nope"])
+    assert "labels: 'nope' is not one of: bug, docs, feature" in capsys.readouterr().err
+
+    with closing(WebApp(list(app.specs.values()), "Tag")) as web:
+        form = web.handle_get("/run/tag").body.decode()
+        assert 'type="checkbox" id="labels-bug" name="labels" value="bug"' in form
+        assert 'type="checkbox" id="cases-upper" name="cases" value="upper" checked' in form
+        result = web.handle_post(
+            "/run/tag",
+            "application/x-www-form-urlencoded",
+            b"labels=bug&labels=feature&cases=lower&days=2026-12-08",
+        )
+        assert '"labels": [\n    "bug",\n    "feature"\n  ]' in unescape(result.body.decode())
+        invalid = web.handle_post(
+            "/run/tag", "application/x-www-form-urlencoded", b"labels=bug&days=not-a-date"
+        ).body.decode()
+        # The ticked box stays ticked after the failed submit, and the error names the parameter.
+        assert 'value="bug" checked' in invalid
+        assert 'class="field-error" id="days-error">days:' in invalid
+
+    api = create_api(list(app.specs.values()), "Tag")
+    properties = api.openapi()["components"]["schemas"]["tag_input"]["properties"]
+    assert properties["labels"]["items"] == {"enum": ["bug", "docs", "feature"], "type": "string"}
+    assert properties["cases"]["items"]["enum"] == ["upper", "lower"]
+    assert properties["days"]["items"] == {"format": "date", "type": "string"}
+    assert properties["stamps"]["items"] == {"format": "date-time", "type": "string"}
+    client = TestClient(api, base_url="http://localhost")
+    response = client.post("/tag", json={"labels": ["bug"], "days": ["2026-12-08"]})
+    assert response.json()["result"]["days"] == ["2026-12-08"]
+    assert client.post("/tag", json={"labels": ["nope"]}).status_code == 422
+    assert client.post("/tag", json={"labels": [], "days": ["2026-12-08T14:30"]}).status_code == 422
+
+    server = create_mcp(list(app.specs.values()), "Tag")
+    (tool,) = asyncio.run(server.list_tools())
+    schema = tool.input_schema if hasattr(tool, "input_schema") else tool.inputSchema
+    assert schema["properties"]["labels"]["items"]["enum"] == ["bug", "docs", "feature"]
+    assert schema["properties"]["days"]["items"]["format"] == "date"
+    result = asyncio.run(server.call_tool("tag", {"labels": ["docs"], "stamps": ["2026-12-08T14:30Z"]}))
+    assert "2026-12-08T14:30:00+00:00" in str(result)

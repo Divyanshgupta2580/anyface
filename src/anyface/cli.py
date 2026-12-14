@@ -138,7 +138,7 @@ def add_model_arguments(parser: argparse.ArgumentParser, param: Param) -> None:
             continue
         if field.kind == "list":
             options["nargs"] = "+" if required else "*"
-        if field.kind == "choice":
+        if field.kind == "choice" or (field.kind == "list" and field.item_kind == "choice"):
             options["metavar"] = "{" + ",".join(field.choice_labels) + "}"
         group.add_argument(option_name(field, param), type=text_converter(field), required=required, **options)
 
@@ -162,7 +162,7 @@ def add_argument(parser: argparse.ArgumentParser, param: Param) -> None:
         return
 
     options: dict[str, Any] = {"type": text_converter(param), "help": help_text}
-    if param.kind == "choice":
+    if param.kind == "choice" or (param.kind == "list" and param.item_kind == "choice"):
         options["metavar"] = "{" + ",".join(param.choice_labels) + "}"
 
     if param.required:
@@ -178,11 +178,14 @@ def add_argument(parser: argparse.ArgumentParser, param: Param) -> None:
 
 def describe(param: Param) -> str | None:
     parts = [param.help] if param.help else []
-    if param.kind in DATE_FORMATS:
-        parts.append(f"(format: {DATE_FORMATS[param.kind]})")
+    date_kind = param.item_kind if param.kind == "list" else param.kind
+    if date_kind in DATE_FORMATS:
+        parts.append(f"(format: {DATE_FORMATS[date_kind]})")
     if not param.required and param.default is not None and param.kind != "bool":
         default = param.default
-        shown = ", ".join(map(str, default)) if isinstance(default, CONTAINERS) else choice_label(default)
+        shown = (
+            ", ".join(item_text(item) for item in default) if isinstance(default, CONTAINERS) else choice_label(default)
+        )
         parts.append(f"(default: {shown})")
     return " ".join(parts) or None
 
@@ -191,10 +194,14 @@ def text_converter(param: Param) -> Callable[[str], Any]:
     def convert(text: str) -> Any:
         try:
             if param.kind == "list":
-                return convert_value(text, param.item_kind, param.name)
+                return convert_value(text, param.item_kind, param.name, param.choices)
             return param.convert(text)
         except ConversionError as error:
             raise argparse.ArgumentTypeError(str(error)) from None
 
     convert.__name__ = param.kind
     return convert
+
+
+def item_text(item: Any) -> str:
+    return item.isoformat() if hasattr(item, "isoformat") else choice_label(item)

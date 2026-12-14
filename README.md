@@ -236,6 +236,8 @@ app.run(["--web", "--port", "9000"])
 | `Decimal`, `UUID` | value | text box | string |
 | `Literal["a", "b"]` or an `Enum` | one of the choices | dropdown | enum |
 | `list[str]`, `list[int]`, `list[float]` | several values | one item per line | array |
+| `list[Literal[...]]`, `list[Enum]` | several choices | one checkbox per choice | array of enum |
+| `list[date]`, `list[datetime]` | several values | one item per line | array of string (`date` / `date-time`) |
 | `list[Path]` | several paths | multi-file upload | array of paths |
 | `tuple[X, ...]`, `set[X]`, `frozenset[X]` | like a list | like a list | array |
 | a dataclass or Pydantic model | `--size-width` per field | grouped fields | object |

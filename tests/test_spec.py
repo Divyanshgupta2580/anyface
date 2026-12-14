@@ -299,3 +299,26 @@ def test_a_plain_string_wins_over_other_help_text():
         "From the object.",
         "From the documentation.",
     ]
+
+
+def test_lists_of_choices_and_dates():
+    def tag(
+        labels: list[Literal["bug", "docs", "feature"]],
+        colors: list[Color] = (Color.red,),
+        days: list[date] = (),
+        stamps: list[datetime] = (),
+    ):
+        pass
+
+    params = {param.name: param for param in build_spec(tag).params}
+    assert (params["labels"].item_kind, params["labels"].choice_labels) == ("choice", ["bug", "docs", "feature"])
+    assert (params["colors"].item_kind, params["colors"].choice_labels) == ("choice", ["red", "blue"])
+    assert (params["days"].item_kind, params["stamps"].item_kind) == ("date", "datetime")
+    assert params["labels"].convert(["bug", "docs"]) == ["bug", "docs"]
+    assert params["colors"].convert(["blue", Color.red]) == [Color.blue, Color.red]
+    assert params["days"].convert(["2026-12-08"]) == [date(2026, 12, 8)]
+    assert params["stamps"].convert(["2026-12-08T14:30Z"]) == [datetime(2026, 12, 8, 14, 30, tzinfo=timezone.utc)]
+    with pytest.raises(ConversionError, match="labels: 'nope' is not one of: bug, docs, feature"):
+        params["labels"].convert(["nope"])
+    with pytest.raises(ConversionError, match="days"):
+        params["days"].convert(["2026-12-08T14:30"])
