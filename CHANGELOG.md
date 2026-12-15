@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- `app.serve(web=True, port=8000)` starts the web form in the background and returns at once, for use in a Jupyter notebook where `app.run(["--web"])` would block the cell. It returns a handle with `.url` and `.stop()`; `api=True` serves the REST API, and both together share one port like `--web --api`. The host check, token and public-address warning still apply, a taken port gives a clear error, and `stop()` frees the port so `serve()` can be called again (#52).
 - `Decimal` and `UUID` parameters are supported in every interface. Both travel as JSON strings, so a money value keeps its exact decimal form instead of a float's rounding. Non-finite values such as `NaN` and `Infinity` are refused with a clear error. Thanks to @Hadikashif456 (#62).
 
 ## [0.3.0] - 2026-12-11

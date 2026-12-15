@@ -58,7 +58,8 @@ CI runs the same checks on Python 3.10 to 3.14 on Linux, and on Windows and macO
 | `schema.py` | JSON types shared by the REST and MCP adapters |
 | `security.py` | Host and origin checks, and the public-bind warning |
 | `launcher.py` | The `anyface script.py:func` command |
-| `app.py` | The `@anyface` decorator and `run()` |
+| `app.py` | The `@anyface` decorator, `run()` and `serve()` |
+| `server.py` | The background server handle `serve()` returns |
 
 A new interface is one new adapter that reads `FunctionSpec`. Nothing else has to change.
 

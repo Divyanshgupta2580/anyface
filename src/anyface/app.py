@@ -8,6 +8,7 @@ from typing import Any, TypeVar
 
 from anyface.reload import child_arguments, is_reload_child, run_reloader
 from anyface.security import DEFAULT_TOKEN_ENV, read_token
+from anyface.server import RunningServer
 from anyface.spec import FunctionSpec, build_spec
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -87,6 +88,38 @@ class App:
 
             serve_mcp(specs, title)
         return None
+
+    def serve(
+        self,
+        *,
+        web: bool = False,
+        api: bool = False,
+        host: str = "127.0.0.1",
+        port: int = 8000,
+        token_env: str | bool | None = None,
+    ) -> RunningServer:
+        # The notebook form of run(["--web"]): returns at once instead of blocking the cell.
+        specs = list(self.specs.values())
+        if not specs:
+            raise RuntimeError("No functions registered. Decorate at least one function with @anyface.")
+        if not web and not api:
+            raise ValueError("serve() needs web=True, api=True, or both.")
+        if not 0 <= port <= 65535:
+            raise ValueError(f"port must be between 0 and 65535, not {port}.")
+        token_name = DEFAULT_TOKEN_ENV if token_env is True else token_env or None
+        token = read_token(token_name) if token_name else None
+        title = self.title or "anyface"
+        if web and api:
+            from anyface.combined import start_web_and_api
+
+            return start_web_and_api(specs, title, host, port, token, token_env=token_name)
+        if web:
+            from anyface.web import start_web
+
+            return start_web(specs, title, host, port, token)
+        from anyface.rest import start_api
+
+        return start_api(specs, title, host, port, token)
 
 
 def page_url(options: argparse.Namespace) -> str:
