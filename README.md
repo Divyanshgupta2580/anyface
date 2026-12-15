@@ -339,7 +339,17 @@ The full policy, and how to report a vulnerability privately, are in [SECURITY.m
 
 Gradio and Streamlit are the better choice for a custom-designed app. anyface is for making a function available everywhere with no interface code at all.
 
-## `8` [FAQ](#8-faq)
+## `8` [Built with anyface](#8-built-with-anyface)
+
+Tools people have made with anyface, starting with the examples in this repository:
+
+- [CSV summary](examples/csv_summary.py) (CLI, web form, REST API): summarizes each column of a CSV file, with the minimum, maximum and mean for number columns and a count of distinct values for the rest.
+- [Image resizer](examples/resize_image.py) (CLI, web form, MCP): resizes a picture to a chosen width, optionally converting it to black and white.
+- [Text tools](examples/text_tools.py) (CLI, web form): counts words, makes URL-friendly slugs and changes the case of lines of text, as three functions in one file.
+
+Built something with anyface? Open a pull request adding your tool to this list; small scripts count too. [CONTRIBUTING.md][contributing-link] explains how to add an entry.
+
+## `9` [FAQ](#9-faq)
 
 **Does my function change?**
 No. `@anyface` registers the function and returns it unchanged.
@@ -356,7 +366,7 @@ You get a clear error when the function is registered, naming the parameter and 
 **Can I deploy it publicly?**
 Yes, with `--token-env` and behind a TLS proxy, or on a VPN. See [Requiring a token](#requiring-a-token).
 
-## `9` [Roadmap](#9-roadmap)
+## `10` [Roadmap](#10-roadmap)
 
 - [x] Pydantic models and dataclasses as parameters
 - [x] Progress reporting for long-running functions in the web form
@@ -367,12 +377,12 @@ Yes, with `--token-env` and behind a TLS proxy, or on a VPN. See [Requiring a to
 
 Suggestions are welcome in [Issues][issues-link].
 
-## `10` [Contributing](#10-contributing)
+## `11` [Contributing](#11-contributing)
 
 Contributions of all kinds are welcome: bug reports, ideas, documentation and code.
 
 - **New here?** Issues labelled [good first issue][good-first-issue-link] are small, well-defined starting points.
-- **Want something bigger?** Issues labelled [help wanted][help-wanted-link] follow the [roadmap](#9-roadmap).
+- **Want something bigger?** Issues labelled [help wanted][help-wanted-link] follow the [roadmap](#10-roadmap).
 - **Have a question, or built something with anyface?** Start a thread in [Discussions][discussions-link].
 - **Found a bug or have a concrete feature request?** [Open an issue][new-issue-link].
 
