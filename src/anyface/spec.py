@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import enum
 import inspect
@@ -117,18 +118,55 @@ class FunctionSpec:
     params: tuple[Param, ...]
     # The parameter typed Progress, if any. anyface fills it in, so it is not one of the inputs in params.
     progress_param: str | None = None
+    # A generator function (def ... yield, or async def ... yield) streams its items one by one.
+    is_generator: bool = False
+    is_async_generator: bool = False
 
     @property
     def cli_name(self) -> str:
         return self.name.replace("_", "-")
 
-    def call(self, values: dict[str, Any], progress: Progress | None = None) -> Any:
+    @property
+    def streams(self) -> bool:
+        return self.is_generator or self.is_async_generator
+
+    def start(self, values: dict[str, Any], progress: Progress | None = None) -> Any:
         if self.progress_param:
             values = {**values, self.progress_param: progress or Progress()}
-        result = self.func(**values)
+        return self.func(**values)
+
+    def iterate(self, values: dict[str, Any], progress: Progress | None = None) -> typing.Iterator[Any]:
+        result = self.start(values, progress)
+        if inspect.isasyncgen(result):
+            yield from drain_async_generator(result)
+        else:
+            yield from result
+
+    def call(self, values: dict[str, Any], progress: Progress | None = None) -> Any:
+        result = self.start(values, progress)
+        if inspect.isasyncgen(result):
+            return list(drain_async_generator(result))
+        if inspect.isgenerator(result):
+            return list(result)
         if inspect.isawaitable(result):
             result = asyncio.run(result)
         return result
+
+
+def drain_async_generator(result: typing.AsyncIterator[Any]) -> typing.Iterator[Any]:
+    # One loop for the whole stream, so the generator keeps its state between items.
+    loop = asyncio.new_event_loop()
+    try:
+        while True:
+            try:
+                yield loop.run_until_complete(result.__anext__())
+            except StopAsyncIteration:
+                return
+    finally:
+        # Closing runs the generator's own cleanup; a failure there must not hide the real result.
+        with contextlib.suppress(Exception):
+            loop.run_until_complete(result.aclose())
+        loop.close()
 
 
 def build_spec(func: Callable[..., Any]) -> FunctionSpec:
@@ -159,7 +197,16 @@ def build_spec(func: Callable[..., Any]) -> FunctionSpec:
 
     check_flags_are_unique(func.__name__, params)
     summary = intro.split("\n\n")[0].replace("\n", " ").strip()
-    return FunctionSpec(func.__name__, func, summary, intro, tuple(params), progress_param)
+    return FunctionSpec(
+        func.__name__,
+        func,
+        summary,
+        intro,
+        tuple(params),
+        progress_param,
+        is_generator=inspect.isgeneratorfunction(func),
+        is_async_generator=inspect.isasyncgenfunction(func),
+    )
 
 
 def option_name(param: Param, owner: Param | None = None) -> str:

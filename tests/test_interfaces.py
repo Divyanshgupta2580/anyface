@@ -715,3 +715,116 @@ def test_web_result_hides_commands_for_uploaded_files():
     with closing(WebApp(specs, "Tools", command=["python", "app.py"], api_url="http://127.0.0.1:8000/api")) as web:
         page = web.handle_post("/run/line_count", f"multipart/form-data; boundary={boundary}", body).body.decode()
         assert '"lines": 1' in unescape(page) and "Run it again" not in page
+
+
+def generator_app() -> App:
+    app = App(title="Tools")
+
+    @app
+    def count(count: int):
+        for number in range(1, count + 1):
+            yield f"item {number}"
+
+    @app
+    async def count_async(count: int):
+        for number in range(1, count + 1):
+            await asyncio.sleep(0)
+            yield {"number": number}
+
+    @app
+    def fail(count: int):
+        yield "first"
+        raise ValueError("boom")
+
+    return app
+
+
+def test_cli_streams_generator_items_one_per_line(capsys):
+    app = generator_app()
+
+    assert app.run(["count", "2"]) == ["item 1", "item 2"]
+    assert capsys.readouterr().out == "item 1\nitem 2\n"
+
+    assert app.run(["count-async", "2"]) == [{"number": 1}, {"number": 2}]
+    assert capsys.readouterr().out == '{"number": 1}\n{"number": 2}\n'
+
+    with pytest.raises(SystemExit) as exit_info:
+        app.run(["fail", "1"])
+    output = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert output.out == "first\n"
+    assert output.err == "anyface: error: ValueError: boom\n"
+
+
+def test_web_form_shows_all_generator_items_and_partial_output_on_error():
+    specs = list(generator_app().specs.values())
+    with closing(WebApp(specs, "Tools")) as web:
+        page = web.handle_post("/run/count", "application/x-www-form-urlencoded", b"count=2").body.decode()
+        assert '"item 1"' in unescape(page) and '"item 2"' in unescape(page)
+
+        page = web.handle_post("/run/count_async", "application/x-www-form-urlencoded", b"count=2").body.decode()
+        assert '"number": 1' in unescape(page) and '"number": 2' in unescape(page)
+
+        page = web.handle_post("/run/fail", "application/x-www-form-urlencoded", b"count=1").body.decode()
+        assert '"first"' in unescape(page) and "ValueError: boom" in page
+
+
+def test_rest_api_streams_generator_items_as_ndjson():
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from anyface.rest import create_api
+
+    client = TestClient(create_api(list(generator_app().specs.values()), "Tools"), base_url="http://localhost")
+
+    response = client.post("/count", json={"count": 2})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    assert [json.loads(line) for line in response.text.splitlines()] == [{"result": "item 1"}, {"result": "item 2"}]
+
+    response = client.post("/count_async", json={"count": 2})
+    assert [json.loads(line) for line in response.text.splitlines()] == [
+        {"result": {"number": 1}},
+        {"result": {"number": 2}},
+    ]
+
+    response = client.post("/fail", json={"count": 1})
+    assert [json.loads(line) for line in response.text.splitlines()] == [
+        {"result": "first"},
+        {"error": "ValueError: boom"},
+    ]
+
+
+def test_mcp_streams_generator_items_as_progress_and_returns_the_list():
+    mcp = pytest.importorskip("mcp")
+
+    from anyface.mcp_server import create_mcp
+
+    server = create_mcp(list(generator_app().specs.values()), "Tools")
+    result = asyncio.run(server.call_tool("count", {"count": 2}))
+    assert "item 1" in str(result) and "item 2" in str(result)
+    result = asyncio.run(server.call_tool("count_async", {"count": 2}))
+    assert "number" in str(result)
+
+    try:
+        from mcp.server.mcpserver.exceptions import ToolError
+    except ImportError:
+        from mcp.server.fastmcp.exceptions import ToolError
+
+    with pytest.raises(ToolError, match="boom"):
+        asyncio.run(server.call_tool("fail", {"count": 1}))
+
+    if not hasattr(mcp, "Client"):
+        pytest.skip("the in-process MCP client needs MCP SDK 2")
+    updates = []
+
+    async def record(done, total, message):
+        updates.append((done, total, message))
+
+    async def call():
+        async with mcp.Client(server) as client:
+            return await client.call_tool("count", {"count": 2}, progress_callback=record)
+
+    assert "item 2" in str(asyncio.run(call()))
+    assert updates == [(1, None, "item 1"), (2, None, "item 2")]

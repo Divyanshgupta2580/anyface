@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import traceback
+from collections.abc import Iterator
 from typing import Any
 
 from anyface.output import to_jsonable
@@ -66,11 +68,16 @@ def add_route(api: Any, spec: FunctionSpec, show_errors: bool, dependencies: lis
     fields = {param.name: (json_field(param), json_default(param)) for param in spec.params}
     model = create_model(f"{spec.name}_input", **fields)
 
-    def endpoint(payload: Any = Body(...)) -> dict[str, Any]:
+    def endpoint(payload: Any = Body(...)) -> Any:
         try:
             values = convert_arguments(spec, payload.model_dump())
         except ConversionError as error:
             raise HTTPException(status_code=422, detail=str(error)) from None
+
+        if spec.streams:
+            from fastapi.responses import StreamingResponse
+
+            return StreamingResponse(stream_lines(spec, values, show_errors), media_type="application/x-ndjson")
 
         try:
             result = spec.call(values)
@@ -90,6 +97,18 @@ def add_route(api: Any, spec: FunctionSpec, show_errors: bool, dependencies: lis
         description=spec.description or None,
         dependencies=dependencies,
     )(endpoint)
+
+
+def stream_lines(spec: FunctionSpec, values: dict[str, Any], show_errors: bool) -> Iterator[str]:
+    # One JSON object per line, like the normal {"result": ...} answer, sent as each item arrives.
+    # The status is already 200 once streaming starts, so a failure ends the stream with an error line.
+    try:
+        for item in spec.iterate(values):
+            yield json.dumps({"result": to_jsonable(item)}, ensure_ascii=False) + "\n"
+    except Exception as error:
+        traceback.print_exc()
+        detail = f"{type(error).__name__}: {error}" if show_errors else "The function raised an error."
+        yield json.dumps({"error": detail}, ensure_ascii=False) + "\n"
 
 
 def serve_api(

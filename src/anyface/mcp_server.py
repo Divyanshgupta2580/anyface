@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
-from anyface.output import to_jsonable
+from anyface.output import to_jsonable, to_line
 from anyface.progress import Progress
 from anyface.spec import FunctionSpec
 
@@ -57,7 +57,10 @@ def make_tool(spec: FunctionSpec) -> Callable[..., Any]:
         values = convert_arguments(spec, arguments)
         progress = mcp_progress(context, asyncio.get_running_loop()) if context is not None else None
         # Runs in a thread so slow or async user functions never block the MCP event loop.
-        result = await asyncio.to_thread(spec.call, values, progress)
+        if spec.streams:
+            result = await asyncio.to_thread(collect_stream, spec, values, progress)
+        else:
+            result = await asyncio.to_thread(spec.call, values, progress)
         return to_jsonable(result)
 
     parameters = []
@@ -81,10 +84,34 @@ def make_tool(spec: FunctionSpec) -> Callable[..., Any]:
     return tool
 
 
+def collect_stream(spec: FunctionSpec, values: dict[str, Any], progress: Progress | None) -> list[Any]:
+    # Each item goes out as a progress notification as it is produced; the full list is the result.
+    # An exception halfway propagates, so the client gets a tool error after the items already sent.
+    items: list[Any] = []
+    try:
+        for item in spec.iterate(values, progress):
+            items.append(item)
+            if progress is not None:
+                progress(len(items), None, to_line(item))
+    except Exception as error:
+        # The SDK hides unexpected exceptions behind a generic message, so name the real one.
+        raise tool_error(f"{spec.name} failed after {len(items)} item(s): {type(error).__name__}: {error}") from error
+    return items
+
+
+def tool_error(message: str) -> Exception:
+    try:
+        from mcp.server.mcpserver.exceptions import ToolError
+    except ImportError:
+        from mcp.server.fastmcp.exceptions import ToolError
+
+    return ToolError(message)
+
+
 def context_param_name(spec: FunctionSpec) -> str | None:
     # The MCP SDK hands its request context to the parameter typed Context. It is only asked for when the
-    # function reports progress, so other tools stay as they were, and its name stays clear of the inputs.
-    if not spec.progress_param:
+    # function reports progress or streams, so other tools stay as they were, and its name stays clear of inputs.
+    if not spec.progress_param and not spec.streams:
         return None
     taken = {param.name for param in spec.params}
     name = "anyface_context"

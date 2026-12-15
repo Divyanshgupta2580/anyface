@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
-from anyface.output import to_text
+from anyface.output import to_line, to_text
 from anyface.progress import Progress, progress_text
 from anyface.spec import CONTAINERS, ConversionError, FunctionSpec, Param, choice_label, convert_value, option_name
 
@@ -26,6 +27,9 @@ def run_cli(specs: list[FunctionSpec], argv: Sequence[str], prog: str) -> Any:
         values = {param.name: cli_value(param, args) for param in spec.params}
     except ConversionError as error:
         parser.error(str(error))
+    if spec.streams:
+        return stream_to_stdout(spec, values)
+
     result = call_with_progress(spec, values)
 
     if isinstance(result, (bytes, bytearray)):
@@ -37,9 +41,31 @@ def run_cli(specs: list[FunctionSpec], argv: Sequence[str], prog: str) -> Any:
     return result
 
 
+def stream_to_stdout(spec: FunctionSpec, values: dict[str, Any]) -> list[Any]:
+    items: list[Any] = []
+    try:
+        with progress_reporter(spec) as progress:
+            for item in spec.iterate(values, progress):
+                # Flushed, so each item shows as soon as it is produced, not when the stream ends.
+                print(to_line(item), flush=True)
+                items.append(item)
+    except Exception as error:
+        # The items already printed stay printed; the error ends the stream on stderr.
+        print(f"anyface: error: {type(error).__name__}: {error}", file=sys.stderr)
+        raise SystemExit(1) from None
+    return items
+
+
 def call_with_progress(spec: FunctionSpec, values: dict[str, Any]) -> Any:
+    with progress_reporter(spec) as progress:
+        return spec.call(values, progress)
+
+
+@contextlib.contextmanager
+def progress_reporter(spec: FunctionSpec) -> Iterator[Progress | None]:
     if not spec.progress_param:
-        return spec.call(values)
+        yield None
+        return
 
     # Progress goes to stderr, so stdout still holds only the result. A terminal gets one line
     # that updates in place; a log file gets one line per update.
@@ -56,7 +82,7 @@ def call_with_progress(spec: FunctionSpec, values: dict[str, Any]) -> Any:
         shown = True
 
     try:
-        return spec.call(values, Progress(report))
+        yield Progress(report)
     finally:
         if live and shown:
             print(file=sys.stderr)

@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- Generator functions (`def ... yield` and `async def ... yield`) stream their output: one line per item on the CLI, newline-delimited JSON from the REST API, and a progress notification per item plus the full list as the result in MCP. The web form shows every item once the function finishes, and an exception halfway through ends the stream with a clear error in each interface (#71).
 - `Decimal` and `UUID` parameters are supported in every interface. Both travel as JSON strings, so a money value keeps its exact decimal form instead of a float's rounding. Non-finite values such as `NaN` and `Infinity` are refused with a clear error. Thanks to @Hadikashif456 (#62).
 
 ## [0.3.0] - 2026-12-11

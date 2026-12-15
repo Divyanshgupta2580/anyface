@@ -138,6 +138,23 @@ Under each result, the web form shows the same call as a command line, and as a 
 
 Add `--reload` to `--web`, `--api` or both while you are building a tool. The server restarts on the same host, port and token whenever the script, or a `.py` file next to it, is saved. A save with a syntax error prints the error and waits for the next save instead of exiting. `--reload` does not work with `--mcp`, because MCP clients start and restart a stdio server themselves.
 
+### Streaming generator output
+
+A generator function streams each item as it is produced, which suits log tailers, batch jobs and token streams:
+
+```python
+from pathlib import Path
+
+from anyface import anyface
+
+@anyface
+def process(folder: Path):
+    for file in sorted(folder.iterdir()):
+        yield f"done: {file.name}"
+```
+
+`async def ... yield` works the same way. The CLI prints each item on its own line as soon as it arrives, the REST API streams newline-delimited JSON (`application/x-ndjson`, one `{"result": ...}` object per line), and MCP clients get each item as a progress notification and the full list as the result. The web form has no live updates, so it shows every item once the function finishes. If the function raises halfway through, the items already sent stay sent and the stream ends with a clear error: a message on stderr and exit status 1 on the CLI, an `{"error": ...}` line from the REST API, a tool error in MCP, and the partial output above the error in the web form.
+
 ### No-code mode
 
 Use the `anyface` command to serve functions from a file or module you don't want to edit:
