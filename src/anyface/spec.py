@@ -30,7 +30,7 @@ SIMPLE_KINDS = {
     Decimal: "decimal",
     UUID: "uuid",
 }
-LIST_ITEM_KINDS = {"str", "int", "float", "path"}
+LIST_ITEM_KINDS = {"str", "int", "float", "path", "choice", "date", "datetime"}
 # These all arrive as a list of values; the function gets back the container it asked for.
 CONTAINERS = (list, tuple, set, frozenset)
 
@@ -75,7 +75,7 @@ class Param:
             return self.build_model(value)
         if self.kind == "list":
             items = value if isinstance(value, CONTAINERS) else [value]
-            return self.container(convert_value(item, self.item_kind, self.name) for item in items)
+            return self.container(convert_value(item, self.item_kind, self.name, self.choices) for item in items)
         return convert_value(value, self.kind, self.name, self.choices)
 
     def build_model(self, value: Any) -> Any:
@@ -306,6 +306,10 @@ def classify(annotation: Any, name: str) -> tuple[str, Any, tuple[Any, ...], str
 
     if container_of(annotation) is not None:
         item_type = item_type_of(annotation, name)
+        if typing.get_origin(item_type) is typing.Literal:
+            return "list", item_type, typing.get_args(item_type), "choice"
+        if inspect.isclass(item_type) and issubclass(item_type, enum.Enum):
+            return "list", item_type, tuple(item_type), "choice"
         item_kind = SIMPLE_KINDS.get(item_type)
         if item_kind not in LIST_ITEM_KINDS:
             raise UnsupportedTypeError(f"Parameter '{name}': lists of {item_type!r} are not supported yet.")

@@ -4,9 +4,21 @@ from typing import Annotated, Any, Literal
 from pydantic import BeforeValidator, Field, create_model
 
 from anyface.output import to_jsonable
-from anyface.spec import FunctionSpec, Param
+from anyface.spec import FunctionSpec, Param, convert_value
 
 JSON_TYPES = {"str": str, "int": int, "float": float, "bool": bool, "path": str, "decimal": str, "uuid": str}
+
+
+def choice_type(param: Param) -> Any:
+    values = tuple(choice.name if isinstance(choice, enum.Enum) else choice for choice in param.choices)
+    return Literal[values]
+
+
+def temporal_type(param: Param, kind: str) -> Any:
+    # The same converter as every other interface, so a date list rejects a datetime
+    # and a datetime list accepts the "Z" suffix that plain pydantic parsing would too,
+    # but with anyface's error message naming the parameter.
+    return Annotated[param.base_type, BeforeValidator(lambda value: convert_value(value, kind, param.name))]
 
 
 def json_type(param: Param) -> Any:
@@ -15,12 +27,16 @@ def json_type(param: Param) -> Any:
         fields = {field.name: (json_field(field), json_default(field)) for field in param.fields}
         base = create_model(param.base_type.__name__, **fields)
     elif param.kind == "choice":
-        values = tuple(choice.name if isinstance(choice, enum.Enum) else choice for choice in param.choices)
-        base = Literal[values]
+        base = choice_type(param)
     elif param.kind == "list":
-        base = list[JSON_TYPES[param.item_kind]]
+        if param.item_kind == "choice":
+            base = list[choice_type(param)]
+        elif param.item_kind in ("date", "datetime"):
+            base = list[temporal_type(param, param.item_kind)]
+        else:
+            base = list[JSON_TYPES[param.item_kind]]
     elif param.kind in ("date", "datetime"):
-        base = Annotated[param.base_type, BeforeValidator(param.convert)]
+        base = temporal_type(param, param.kind)
     else:
         base = JSON_TYPES[param.kind]
     return base | None if param.optional else base
