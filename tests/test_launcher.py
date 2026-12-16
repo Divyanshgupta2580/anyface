@@ -202,3 +202,18 @@ def test_api_running_line_puts_brackets_round_an_ipv6_host(monkeypatch, capsys):
 
     rest.serve_api([], "title", "::1", 8000)
     assert "http://[::1]:8000" in capsys.readouterr().out
+
+
+def test_cors_origin_needs_the_api_and_no_wildcard_with_a_token():
+    import pytest
+
+    from anyface.app import parse_server_options
+
+    options = parse_server_options(
+        ["--api", "--cors-origin", "http://localhost:5173", "--cors-origin", "https://myapp.example"], "app"
+    )
+    assert options.cors_origin == ["http://localhost:5173", "https://myapp.example"]
+    with pytest.raises(SystemExit):
+        parse_server_options(["--mcp", "--cors-origin", "http://localhost:5173"], "app")
+    with pytest.raises(SystemExit):
+        parse_server_options(["--api", "--cors-origin", "*", "--token-env"], "app")

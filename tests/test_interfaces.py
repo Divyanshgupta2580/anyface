@@ -193,6 +193,33 @@ def test_rest_health_endpoint_returns_ok():
     assert response.json() == {"status": "ok"}
 
 
+def test_rest_cors_allows_only_the_named_origins():
+    from fastapi.testclient import TestClient
+
+    from anyface.rest import create_api
+
+    specs = list(make_app().specs.values())
+    client = TestClient(create_api(specs, "Tools", cors_origins=["http://localhost:5173"]), base_url="http://localhost")
+    preflight = {
+        "Origin": "http://localhost:5173",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization,content-type",
+    }
+    allowed = client.options("/shout", headers=preflight)
+    assert allowed.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert "authorization" in allowed.headers["access-control-allow-headers"].lower()
+    assert "content-type" in allowed.headers["access-control-allow-headers"].lower()
+
+    rejected = client.options("/shout", headers={**preflight, "Origin": "https://other.example"})
+    assert "access-control-allow-origin" not in rejected.headers
+
+    plain = TestClient(create_api(specs, "Tools"), base_url="http://localhost")
+    assert "access-control-allow-origin" not in plain.options("/shout", headers=preflight).headers
+
+    with pytest.raises(ValueError, match="wildcard"):
+        create_api(specs, "Tools", token="x" * 16, cors_origins=["*"])
+
+
 def test_web_form_accepts_file_uploads():
     web = WebApp(list(make_app().specs.values()), "Tools")
     boundary = "XyZ"

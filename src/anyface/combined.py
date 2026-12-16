@@ -116,9 +116,10 @@ def serve_web_and_api(
     command: Sequence[str] | None = None,
     token_env: str | None = None,
     open_browser: bool = False,
+    cors_origins: Sequence[str] | None = None,
 ) -> None:
     check_port_free(host, port)
-    api = create_api(specs, title, bind_host=host, token=token)
+    api = create_api(specs, title, bind_host=host, token=token, cors_origins=cors_origins)
     api_url = local_url(host, port) + API_PREFIX
     web = WebApp(specs, title, bind_host=host, token=token, command=command, api_url=api_url, token_env=token_env)
     app = create_combined_app(web, api)
