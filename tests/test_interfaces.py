@@ -133,6 +133,23 @@ def test_web_form_links_description_and_error_to_controls():
     assert 'id="style-error"' in invalid
 
 
+def test_web_form_focuses_first_field_with_an_error():
+    app = App()
+
+    @app
+    def submit(text: str, count: int = 1, style: Literal["short", "long"] = "short") -> None:
+        pass
+
+    def autofocused(html):
+        return [re.search(r'id="([^"]+)"', tag).group(1) for tag in re.findall(r"<[^>]*\bautofocus\b[^>]*>", html)]
+
+    with closing(WebApp(list(app.specs.values()), "Test")) as web:
+        initial = web.handle_get("/run/submit").body.decode()
+        rejected = web.handle_post("/run/submit", "application/x-www-form-urlencoded", b"text=hi&count=many")
+    assert autofocused(initial) == ["text"]
+    assert autofocused(rejected.body.decode()) == ["count"]
+
+
 def test_web_form_remembers_an_unchecked_box():
     app = App()
 
@@ -174,6 +191,33 @@ def test_rest_health_endpoint_returns_ok():
     response = client_with_token.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_rest_cors_allows_only_the_named_origins():
+    from fastapi.testclient import TestClient
+
+    from anyface.rest import create_api
+
+    specs = list(make_app().specs.values())
+    client = TestClient(create_api(specs, "Tools", cors_origins=["http://localhost:5173"]), base_url="http://localhost")
+    preflight = {
+        "Origin": "http://localhost:5173",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization,content-type",
+    }
+    allowed = client.options("/shout", headers=preflight)
+    assert allowed.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert "authorization" in allowed.headers["access-control-allow-headers"].lower()
+    assert "content-type" in allowed.headers["access-control-allow-headers"].lower()
+
+    rejected = client.options("/shout", headers={**preflight, "Origin": "https://other.example"})
+    assert "access-control-allow-origin" not in rejected.headers
+
+    plain = TestClient(create_api(specs, "Tools"), base_url="http://localhost")
+    assert "access-control-allow-origin" not in plain.options("/shout", headers=preflight).headers
+
+    with pytest.raises(ValueError, match="wildcard"):
+        create_api(specs, "Tools", token="x" * 16, cors_origins=["*"])
 
 
 def test_web_form_accepts_file_uploads():
@@ -351,7 +395,7 @@ def test_web_date_controls_parse_values_and_keep_timezone_default(schedule_app):
     content_type = "application/x-www-form-urlencoded"
     with closing(WebApp(list(schedule_app.specs.values()), "Schedule")) as web:
         form = web.handle_get(path).body.decode()
-        assert 'type="date" id="day" name="day" value="" required' in form
+        assert 'type="date" id="day" name="day" autofocus value="" required' in form
         assert 'type="datetime-local" step="any" id="starts_at" name="starts_at" value=""' in form
         assert 'name="ends_at" value="2026-12-08T16:30:15"' in form
 
@@ -746,3 +790,188 @@ def test_web_result_hides_commands_for_uploaded_files():
     with closing(WebApp(specs, "Tools", command=["python", "app.py"], api_url="http://127.0.0.1:8000/api")) as web:
         page = web.handle_post("/run/line_count", f"multipart/form-data; boundary={boundary}", body).body.decode()
         assert '"lines": 1' in unescape(page) and "Run it again" not in page
+
+
+def test_lists_of_choices_and_dates_in_every_interface(capsys):
+    from fastapi.testclient import TestClient
+
+    from anyface.mcp_server import create_mcp
+    from anyface.rest import create_api
+
+    app = App()
+
+    @app
+    def tag(
+        labels: list[Literal["bug", "docs", "feature"]],
+        cases: list[Case] = (Case.upper,),
+        days: list[date] = (),
+        stamps: list[datetime] = (),
+    ) -> dict:
+        return {
+            "labels": labels,
+            "cases": [case.name for case in cases],
+            "days": [day.isoformat() for day in days],
+            "stamps": [stamp.isoformat() for stamp in stamps],
+        }
+
+    result = app.run(["bug", "docs", "--cases", "lower", "--days", "2026-12-08", "--stamps", "2026-12-08T14:30Z"])
+    assert result == {
+        "labels": ["bug", "docs"],
+        "cases": ["lower"],
+        "days": ["2026-12-08"],
+        "stamps": ["2026-12-08T14:30:00+00:00"],
+    }
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        app.run(["nope"])
+    assert "labels: 'nope' is not one of: bug, docs, feature" in capsys.readouterr().err
+
+    with closing(WebApp(list(app.specs.values()), "Tag")) as web:
+        form = web.handle_get("/run/tag").body.decode()
+        assert 'type="checkbox" id="labels-bug" name="labels" value="bug"' in form
+        assert 'type="checkbox" id="cases-upper" name="cases" value="upper" checked' in form
+        result = web.handle_post(
+            "/run/tag",
+            "application/x-www-form-urlencoded",
+            b"labels=bug&labels=feature&cases=lower&days=2026-12-08",
+        )
+        assert '"labels": [\n    "bug",\n    "feature"\n  ]' in unescape(result.body.decode())
+        invalid = web.handle_post(
+            "/run/tag", "application/x-www-form-urlencoded", b"labels=bug&days=not-a-date"
+        ).body.decode()
+        # The ticked box stays ticked after the failed submit, and the error names the parameter.
+        assert 'value="bug" checked' in invalid
+        assert 'class="field-error" id="days-error">days:' in invalid
+
+    api = create_api(list(app.specs.values()), "Tag")
+    properties = api.openapi()["components"]["schemas"]["tag_input"]["properties"]
+    assert properties["labels"]["items"] == {"enum": ["bug", "docs", "feature"], "type": "string"}
+    assert properties["cases"]["items"]["enum"] == ["upper", "lower"]
+    assert properties["days"]["items"] == {"format": "date", "type": "string"}
+    assert properties["stamps"]["items"] == {"format": "date-time", "type": "string"}
+    client = TestClient(api, base_url="http://localhost")
+    response = client.post("/tag", json={"labels": ["bug"], "days": ["2026-12-08"]})
+    assert response.json()["result"]["days"] == ["2026-12-08"]
+    assert client.post("/tag", json={"labels": ["nope"]}).status_code == 422
+    assert client.post("/tag", json={"labels": [], "days": ["2026-12-08T14:30"]}).status_code == 422
+
+    server = create_mcp(list(app.specs.values()), "Tag")
+    (tool,) = asyncio.run(server.list_tools())
+    schema = tool.input_schema if hasattr(tool, "input_schema") else tool.inputSchema
+    assert schema["properties"]["labels"]["items"]["enum"] == ["bug", "docs", "feature"]
+    assert schema["properties"]["days"]["items"]["format"] == "date"
+    result = asyncio.run(server.call_tool("tag", {"labels": ["docs"], "stamps": ["2026-12-08T14:30Z"]}))
+    assert "2026-12-08T14:30:00+00:00" in str(result)
+
+
+def generator_app() -> App:
+    app = App(title="Tools")
+
+    @app
+    def count(count: int):
+        for number in range(1, count + 1):
+            yield f"item {number}"
+
+    @app
+    async def count_async(count: int):
+        for number in range(1, count + 1):
+            await asyncio.sleep(0)
+            yield {"number": number}
+
+    @app
+    def fail(count: int):
+        yield "first"
+        raise ValueError("boom")
+
+    return app
+
+
+def test_cli_streams_generator_items_one_per_line(capsys):
+    app = generator_app()
+
+    assert app.run(["count", "2"]) == ["item 1", "item 2"]
+    assert capsys.readouterr().out == "item 1\nitem 2\n"
+
+    assert app.run(["count-async", "2"]) == [{"number": 1}, {"number": 2}]
+    assert capsys.readouterr().out == '{"number": 1}\n{"number": 2}\n'
+
+    with pytest.raises(SystemExit) as exit_info:
+        app.run(["fail", "1"])
+    output = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert output.out == "first\n"
+    assert output.err == "anyface: error: ValueError: boom\n"
+
+
+def test_web_form_shows_all_generator_items_and_partial_output_on_error():
+    specs = list(generator_app().specs.values())
+    with closing(WebApp(specs, "Tools")) as web:
+        page = web.handle_post("/run/count", "application/x-www-form-urlencoded", b"count=2").body.decode()
+        assert '"item 1"' in unescape(page) and '"item 2"' in unescape(page)
+
+        page = web.handle_post("/run/count_async", "application/x-www-form-urlencoded", b"count=2").body.decode()
+        assert '"number": 1' in unescape(page) and '"number": 2' in unescape(page)
+
+        page = web.handle_post("/run/fail", "application/x-www-form-urlencoded", b"count=1").body.decode()
+        assert '"first"' in unescape(page) and "ValueError: boom" in page
+
+
+def test_rest_api_streams_generator_items_as_ndjson():
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from anyface.rest import create_api
+
+    client = TestClient(create_api(list(generator_app().specs.values()), "Tools"), base_url="http://localhost")
+
+    response = client.post("/count", json={"count": 2})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    assert [json.loads(line) for line in response.text.splitlines()] == [{"result": "item 1"}, {"result": "item 2"}]
+
+    response = client.post("/count_async", json={"count": 2})
+    assert [json.loads(line) for line in response.text.splitlines()] == [
+        {"result": {"number": 1}},
+        {"result": {"number": 2}},
+    ]
+
+    response = client.post("/fail", json={"count": 1})
+    assert [json.loads(line) for line in response.text.splitlines()] == [
+        {"result": "first"},
+        {"error": "ValueError: boom"},
+    ]
+
+
+def test_mcp_streams_generator_items_as_progress_and_returns_the_list():
+    mcp = pytest.importorskip("mcp")
+
+    from anyface.mcp_server import create_mcp
+
+    server = create_mcp(list(generator_app().specs.values()), "Tools")
+    result = asyncio.run(server.call_tool("count", {"count": 2}))
+    assert "item 1" in str(result) and "item 2" in str(result)
+    result = asyncio.run(server.call_tool("count_async", {"count": 2}))
+    assert "number" in str(result)
+
+    try:
+        from mcp.server.mcpserver.exceptions import ToolError
+    except ImportError:
+        from mcp.server.fastmcp.exceptions import ToolError
+
+    with pytest.raises(ToolError, match="boom"):
+        asyncio.run(server.call_tool("fail", {"count": 1}))
+
+    if not hasattr(mcp, "Client"):
+        pytest.skip("the in-process MCP client needs MCP SDK 2")
+    updates = []
+
+    async def record(done, total, message):
+        updates.append((done, total, message))
+
+    async def call():
+        async with mcp.Client(server) as client:
+            return await client.call_tool("count", {"count": 2}, progress_callback=record)
+
+    assert "item 2" in str(asyncio.run(call()))
+    assert updates == [(1, None, "item 1"), (2, None, "item 2")]

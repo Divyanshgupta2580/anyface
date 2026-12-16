@@ -49,7 +49,8 @@ $head
   .field { margin-bottom: 18px; }
   fieldset.model { border: 1px solid var(--line); border-radius: 8px; padding: 8px 16px 0; }
   fieldset.model legend { font-weight: 600; padding: 0 6px; }
-  label { display: block; font-weight: 600; margin-bottom: 4px; }
+  label, .field-label { display: block; font-weight: 600; margin-bottom: 4px; }
+  label.choice { display: flex; gap: 8px; align-items: center; font-weight: 400; }
   .help { color: var(--muted); font-size: 13px; margin: 0 0 6px; }
   .required { color: var(--error); }
   input[type=text], input[type=number], select, textarea {

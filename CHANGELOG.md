@@ -4,7 +4,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- `--api` and `--web --api` now print the same one-line message as `--web`, and exit with status 1, when the port is already taken, instead of printing the "running at" line and then uvicorn's raw bind error. `--host ::1 --api` also prints the address with brackets, like `http://[::1]:8000`. Thanks to @Wareeday (#88).
+- On Windows, `--web` and `serve(web=True)` now report a port that is already in use. Python's HTTP server turns on `SO_REUSEADDR`, which on Windows lets a second server take a port that is already taken.
+
 ### Added
+- `--cors-origin ORIGIN` (repeatable) lets browser apps on the named origins call the REST API, with `Authorization` and `Content-Type` allowed. No CORS headers are sent without it, and a wildcard `*` is refused together with `--token-env` (#42).
+- `list[Literal[...]]`, `list[Enum]`, `list[date]` and `list[datetime]` parameters work in the CLI, web form, REST API and MCP tools. A list of choices is a set of checkboxes in the web form, and its JSON schema is an array with an `enum` on its items (#44).
+- Generator functions (`def ... yield` and `async def ... yield`) stream their output: one line per item on the CLI, newline-delimited JSON from the REST API, and a progress notification per item plus the full list as the result in MCP. The web form shows every item once the function finishes, and an exception halfway through ends the stream with a clear error in each interface (#71).
+- `app.serve(web=True, port=8000)` starts the web form in the background and returns at once, for use in a Jupyter notebook where `app.run(["--web"])` would block the cell. It returns a handle with `.url` and `.stop()`; `api=True` serves the REST API, and both together share one port like `--web --api`. The host check, token and public-address warning still apply, a taken port gives a clear error, and `stop()` frees the port so `serve()` can be called again (#52).
 - `Decimal` and `UUID` parameters are supported in every interface. Both travel as JSON strings, so a money value keeps its exact decimal form instead of a float's rounding. Non-finite values such as `NaN` and `Infinity` are refused with a clear error. Thanks to @Hadikashif456 (#62).
 - Each text result in the web form has a Copy button that copies the exact result text. Ctrl+Enter (Cmd+Enter on macOS) submits the form from any field, including list textareas. The page allows its one script by hash in the Content-Security-Policy, and the Copy button appears only when scripts run.
 

@@ -6,6 +6,8 @@ import hashlib
 import hmac
 import mimetypes
 import secrets
+import socket
+import sys
 import tempfile
 import threading
 import time
@@ -34,6 +36,7 @@ from anyface.security import (
     trusted_hosts,
     warn_if_public,
 )
+from anyface.server import RunningServer, port_error
 from anyface.spec import ConversionError, FunctionSpec, Param, choice_label
 
 PAGE = Template(resources.files("anyface").joinpath("templates/page.html").read_text(encoding="utf-8"))
@@ -121,6 +124,12 @@ Fields = dict[str, list[str]]
 Files = dict[str, list[tuple[str, bytes]]]
 
 
+class FormServer(ThreadingHTTPServer):
+    # On Windows SO_REUSEADDR lets a second server bind a port that is already in use,
+    # so a taken port would never be reported there. Elsewhere it only skips TIME_WAIT.
+    allow_reuse_address = sys.platform != "win32"
+
+
 @dataclass
 class Response:
     status: int
@@ -145,7 +154,14 @@ class Job:
 
     def run(self) -> None:
         try:
-            self.result = self.spec.call(self.values, Progress(self.report))
+            if self.spec.streams:
+                # No live updates in the form: every item is shown once the function finishes.
+                # Items produced before a failure are kept, so they can be shown above the error.
+                self.result = []
+                for item in self.spec.iterate(self.values, Progress(self.report)):
+                    self.result.append(item)
+            else:
+                self.result = self.spec.call(self.values, Progress(self.report))
         except Exception as error:
             traceback.print_exc()
             self.error = f"{type(error).__name__}: {error}"
@@ -279,7 +295,8 @@ class WebApp:
         # Built once, so reloading a finished job's page shows the same result and download links.
         if job.result_html is None:
             if job.error is not None:
-                job.result_html = error_box(job.error)
+                partial = self.result_box(job.result) if job.result else ""
+                job.result_html = partial + error_box(job.error)
             else:
                 job.result_html = self.result_box(job.result, self.commands_html(job.spec, job.values))
         return self.form_page(job.spec, job.fields, result_html=job.result_html)
@@ -350,6 +367,8 @@ class WebApp:
                 return None
             return saved if param.kind == "list" else saved[0]
 
+        if param.kind == "list" and param.item_kind == "choice":
+            return fields.get(param.name) or None
         text = first(fields, param.name)
         if param.kind == "list":
             lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -417,7 +436,8 @@ class WebApp:
         errors = errors or {}
         back = '<header><a href="/">&larr; All functions</a></header>' if len(self.specs) > 1 else ""
         description = f'<p class="description">{escape(spec.description)}</p>' if spec.description else ""
-        inputs = "".join(render_input(param, fields, errors, submitted) for param in spec.params)
+        focus = focus_target(spec, errors)
+        inputs = "".join(render_input(param, fields, errors, submitted, focus) for param in spec.params)
         body = (
             f"{back}<h1>{escape(title_case(spec.name))}</h1>{description}"
             f'<form class="card" method="post" action="/run/{quote(spec.name)}" enctype="multipart/form-data">'
@@ -486,9 +506,23 @@ def text_block(value: Any) -> str:
     )
 
 
-def render_input(param: Param, fields: Fields, errors: dict[str, str], submitted: bool) -> str:
+def focus_target(spec: FunctionSpec, errors: dict[str, str]) -> str | None:
+    # The first control with an error gets focus after a rejected submit, otherwise the first control.
+    controls = []
+    for param in spec.params:
+        if param.kind == "model":
+            for field in param.fields:
+                name = form_field(field, param).name
+                controls.append((name, name in errors or param.name in errors))
+        else:
+            controls.append((param.name, param.name in errors))
+    flagged = [name for name, has_error in controls if has_error]
+    return (flagged or [name for name, _ in controls] or [None])[0]
+
+
+def render_input(param: Param, fields: Fields, errors: dict[str, str], submitted: bool, focus: str | None) -> str:
     if param.kind != "model":
-        return render_field(param, fields, errors.get(param.name), submitted)
+        return render_field(param, fields, errors.get(param.name), submitted, autofocus=param.name == focus)
     # A model's fields are grouped under its name, each named like "size.width" in the form.
     marker = ' <span class="required">*</span>' if param.required else ""
     help_html = f'<p class="help">{escape(param.help)}</p>' if param.help else ""
@@ -499,6 +533,7 @@ def render_input(param: Param, fields: Fields, errors: dict[str, str], submitted
             errors.get(form_field(field, param).name),
             submitted,
             title_case(field.name),
+            autofocus=form_field(field, param).name == focus,
         )
         for field in param.fields
     )
@@ -514,7 +549,14 @@ def form_field(field: Param, model: Param) -> Param:
     return replace(field, name=f"{model.name}.{field.name}", default=default)
 
 
-def render_field(param: Param, fields: Fields, error: str | None, submitted: bool = False, label: str = "") -> str:
+def render_field(
+    param: Param,
+    fields: Fields,
+    error: str | None,
+    submitted: bool = False,
+    label: str = "",
+    autofocus: bool = False,
+) -> str:
     label = escape(label or title_case(param.name))
     marker = ' <span class="required">*</span>' if param.required and param.kind != "bool" else ""
     name = escape(param.name)
@@ -524,14 +566,41 @@ def render_field(param: Param, fields: Fields, error: str | None, submitted: boo
     accessibility = f' aria-describedby="{" ".join(description_ids)}"' if description_ids else ""
     if error:
         accessibility += ' aria-invalid="true"'
+    if autofocus:
+        accessibility += " autofocus"
 
     if param.kind == "bool":
         checked = param.name in fields if submitted else param.default is True
         control = f'<input type="checkbox" id="{name}" name="{name}"{accessibility}{" checked" if checked else ""}>'
         return f'<div class="field checkbox"><label for="{name}">{control} {label}</label>{help_html}{error_html}</div>'
 
+    if param.kind == "list" and param.item_kind == "choice":
+        control = render_choice_list(param, fields, submitted, accessibility)
+        return (
+            f'<div class="field"><span class="field-label">{label}{marker}</span>{help_html}{control}{error_html}</div>'
+        )
     control = render_control(param, current_text(param, fields), accessibility)
     return f'<div class="field"><label for="{name}">{label}{marker}</label>{help_html}{control}{error_html}</div>'
+
+
+def render_choice_list(param: Param, fields: Fields, submitted: bool, accessibility: str = "") -> str:
+    # One checkbox per choice; after a failed submit the ticked boxes stay ticked.
+    if submitted:
+        selected = set(fields.get(param.name, []))
+    elif isinstance(param.default, (list, tuple, set, frozenset)):
+        selected = {choice_label(item) for item in param.default}
+    else:
+        selected = set()
+    name = escape(param.name)
+    boxes = []
+    for label in param.choice_labels:
+        box_id = escape(f"{param.name}-{label}")
+        checked = " checked" if label in selected else ""
+        boxes.append(
+            f'<label class="choice" for="{box_id}"><input type="checkbox" id="{box_id}" name="{name}" '
+            f'value="{escape(label)}"{accessibility}{checked}> {escape(label)}</label>'
+        )
+    return "".join(boxes)
 
 
 def render_control(param: Param, text: str, accessibility: str = "") -> str:
@@ -566,7 +635,9 @@ def current_text(param: Param, fields: Fields) -> str:
     if param.required or param.default is None:
         return ""
     if param.kind == "list":
-        return "\n".join(map(str, param.default))
+        return "\n".join(
+            item.isoformat() if hasattr(item, "isoformat") else choice_label(item) for item in param.default
+        )
     if param.kind in ("date", "datetime") and isinstance(param.default, param.base_type):
         if param.kind == "datetime":
             if param.default.utcoffset() is not None or param.default.microsecond % 1000:
@@ -728,10 +799,10 @@ def serve_web(
 ) -> None:
     app = WebApp(specs, title, bind_host=host, token=token, command=command)
     try:
-        server = ThreadingHTTPServer((host, port), make_handler(app))
+        server = FormServer((host, port), make_handler(app))
     except OSError as error:
         app.close()
-        raise SystemExit(f"anyface: can't use port {port} ({error.strerror}). Pick another one with --port.") from None
+        raise SystemExit(port_message(port, error)) from None
 
     warn_if_public(host, "web form", protected=token is not None)
     print(f"anyface: web form running at http://{display_host(host)}:{port}  (Ctrl+C to stop)")
@@ -747,6 +818,53 @@ def serve_web(
     finally:
         server.server_close()
         app.close()
+
+
+def check_port_free(host: str, port: int) -> None:
+    # uvicorn prints a raw bind error, and only after the "running at" line, so the API modes check first.
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            if sys.platform != "win32":
+                # Like uvicorn, so a port left in TIME_WAIT by a restart still counts as free.
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind((host, port))
+    except OSError as error:
+        raise SystemExit(port_message(port, error)) from None
+
+
+def port_message(port: int, error: OSError) -> str:
+    return f"anyface: can't use port {port} ({error.strerror}). Pick another one with --port."
+
+
+def start_web(
+    specs: list[FunctionSpec],
+    title: str,
+    host: str,
+    port: int,
+    token: str | None = None,
+    command: Sequence[str] | None = None,
+) -> RunningServer:
+    app = WebApp(specs, title, bind_host=host, token=token, command=command)
+    try:
+        server = FormServer((host, port), make_handler(app))
+    except OSError as error:
+        app.close()
+        raise port_error(port, error) from None
+
+    warn_if_public(host, "web form", protected=token is not None)
+    url = local_url(host, server.server_address[1])
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
+    thread.start()
+    print(f"anyface: web form running at {url}")
+
+    def stop() -> None:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+        app.close()
+
+    return RunningServer(url, stop)
 
 
 def local_url(host: str, port: int) -> str:

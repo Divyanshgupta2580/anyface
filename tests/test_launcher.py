@@ -167,3 +167,53 @@ def test_reload_is_refused_with_mcp():
     with pytest.raises(SystemExit):
         parse_server_options(["--mcp", "--reload"], "app")
     assert parse_server_options(["--web", "--reload"], "app").reload
+
+
+def test_api_modes_give_a_friendly_error_when_the_port_is_taken(capsys):
+    import socket
+
+    import pytest
+
+    from anyface.combined import serve_web_and_api
+    from anyface.rest import serve_api
+
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        port = held.getsockname()[1]
+
+        for serve in (serve_api, serve_web_and_api):
+            with pytest.raises(SystemExit) as exit_info:
+                serve([], "title", "127.0.0.1", port)
+            message = str(exit_info.value)
+            assert message.startswith(f"anyface: can't use port {port} (")
+            assert message.endswith("Pick another one with --port.")
+
+    # The "running at" line is only printed once the port is free.
+    assert capsys.readouterr().out == ""
+
+
+def test_api_running_line_puts_brackets_round_an_ipv6_host(monkeypatch, capsys):
+    from anyface import rest, web
+
+    monkeypatch.setattr(web, "check_port_free", lambda host, port: None)
+    monkeypatch.setattr(rest, "create_api", lambda *args, **kwargs: object())
+    monkeypatch.setattr(rest, "run_server", lambda *args, **kwargs: None)
+
+    rest.serve_api([], "title", "::1", 8000)
+    assert "http://[::1]:8000" in capsys.readouterr().out
+
+
+def test_cors_origin_needs_the_api_and_no_wildcard_with_a_token():
+    import pytest
+
+    from anyface.app import parse_server_options
+
+    options = parse_server_options(
+        ["--api", "--cors-origin", "http://localhost:5173", "--cors-origin", "https://myapp.example"], "app"
+    )
+    assert options.cors_origin == ["http://localhost:5173", "https://myapp.example"]
+    with pytest.raises(SystemExit):
+        parse_server_options(["--mcp", "--cors-origin", "http://localhost:5173"], "app")
+    with pytest.raises(SystemExit):
+        parse_server_options(["--api", "--cors-origin", "*", "--token-env"], "app")

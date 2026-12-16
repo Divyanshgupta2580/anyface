@@ -8,6 +8,7 @@ from typing import Any, TypeVar
 
 from anyface.reload import child_arguments, is_reload_child, run_reloader
 from anyface.security import DEFAULT_TOKEN_ENV, read_token
+from anyface.server import RunningServer
 from anyface.spec import FunctionSpec, build_spec
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -73,7 +74,17 @@ class App:
         if options.web and options.api:
             from anyface.combined import serve_web_and_api
 
-            serve_web_and_api(specs, title, options.host, options.port, token, command, options.token_env, options.open)
+            serve_web_and_api(
+                specs,
+                title,
+                options.host,
+                options.port,
+                token,
+                command,
+                options.token_env,
+                options.open,
+                options.cors_origin,
+            )
         elif options.web:
             from anyface.web import serve_web
 
@@ -81,12 +92,44 @@ class App:
         elif options.api:
             from anyface.rest import serve_api
 
-            serve_api(specs, title, options.host, options.port, token, options.open)
+            serve_api(specs, title, options.host, options.port, token, options.open, options.cors_origin)
         else:
             from anyface.mcp_server import serve_mcp
 
             serve_mcp(specs, title)
         return None
+
+    def serve(
+        self,
+        *,
+        web: bool = False,
+        api: bool = False,
+        host: str = "127.0.0.1",
+        port: int = 8000,
+        token_env: str | bool | None = None,
+    ) -> RunningServer:
+        # The notebook form of run(["--web"]): returns at once instead of blocking the cell.
+        specs = list(self.specs.values())
+        if not specs:
+            raise RuntimeError("No functions registered. Decorate at least one function with @anyface.")
+        if not web and not api:
+            raise ValueError("serve() needs web=True, api=True, or both.")
+        if not 0 <= port <= 65535:
+            raise ValueError(f"port must be between 0 and 65535, not {port}.")
+        token_name = DEFAULT_TOKEN_ENV if token_env is True else token_env or None
+        token = read_token(token_name) if token_name else None
+        title = self.title or "anyface"
+        if web and api:
+            from anyface.combined import start_web_and_api
+
+            return start_web_and_api(specs, title, host, port, token, token_env=token_name)
+        if web:
+            from anyface.web import start_web
+
+            return start_web(specs, title, host, port, token)
+        from anyface.rest import start_api
+
+        return start_api(specs, title, host, port, token)
 
 
 def page_url(options: argparse.Namespace) -> str:
@@ -103,6 +146,13 @@ def parse_server_options(argv: list[str], prog: str) -> argparse.Namespace:
     parser.add_argument("--mcp", action="store_true", help="serve an MCP server over stdio")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument(
+        "--cors-origin",
+        action="append",
+        default=[],
+        metavar="ORIGIN",
+        help="allow browser apps on ORIGIN to call the REST API; repeat for several origins",
+    )
     parser.add_argument(
         "--token-env",
         nargs="?",
@@ -121,4 +171,8 @@ def parse_server_options(argv: list[str], prog: str) -> argparse.Namespace:
         parser.error("--mcp runs on its own; --web and --api can be combined.")
     if options.mcp and options.token_env:
         parser.error("--token-env protects --web and --api; an MCP server over stdio is already private.")
+    if options.cors_origin and not options.api:
+        parser.error("--cors-origin works with --api; the web form and MCP have no cross-origin callers.")
+    if "*" in options.cors_origin and options.token_env:
+        parser.error("--cors-origin '*' cannot be combined with --token-env; name each origin instead.")
     return options
