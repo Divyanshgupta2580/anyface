@@ -41,6 +41,12 @@ ruff check .
 ruff format .
 ```
 
+To run the tests with coverage and see which lines are missing, run:
+
+```text
+pytest -q --cov=anyface --cov-report=term-missing
+```
+
 CI runs the same checks on Python 3.10 to 3.14 on Linux, and on Windows and macOS.
 
 ## Code style

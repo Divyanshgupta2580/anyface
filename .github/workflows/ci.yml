@@ -41,7 +41,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
           allow-prereleases: true
       - run: pip install -e ".[dev]"
-      - run: pytest -q
+      - if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
+        run: pytest -q --cov=anyface --cov-report=term-missing
+      - if: matrix.os != 'ubuntu-latest' || matrix.python-version != '3.13'
+        run: pytest -q
 
   core-without-extras:
     runs-on: ubuntu-latest
