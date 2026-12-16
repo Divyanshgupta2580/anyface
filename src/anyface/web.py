@@ -4,6 +4,7 @@ import email.policy
 import hashlib
 import hmac
 import mimetypes
+import os
 import secrets
 import tempfile
 import threading
@@ -660,6 +661,12 @@ def make_handler(app: WebApp) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+class WebServer(ThreadingHTTPServer):
+    # HTTPServer sets SO_REUSEADDR, which on Windows lets a second server
+    # bind a port that is already in use instead of failing.
+    allow_reuse_address = os.name != "nt"
+
+
 def serve_web(
     specs: list[FunctionSpec],
     title: str,
@@ -671,7 +678,7 @@ def serve_web(
 ) -> None:
     app = WebApp(specs, title, bind_host=host, token=token, command=command)
     try:
-        server = ThreadingHTTPServer((host, port), make_handler(app))
+        server = WebServer((host, port), make_handler(app))
     except OSError as error:
         app.close()
         raise SystemExit(f"anyface: can't use port {port} ({error.strerror}). Pick another one with --port.") from None
@@ -702,7 +709,7 @@ def start_web(
 ) -> RunningServer:
     app = WebApp(specs, title, bind_host=host, token=token, command=command)
     try:
-        server = ThreadingHTTPServer((host, port), make_handler(app))
+        server = WebServer((host, port), make_handler(app))
     except OSError as error:
         app.close()
         raise port_error(port, error) from None
