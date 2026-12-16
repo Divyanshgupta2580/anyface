@@ -147,7 +147,14 @@ class Job:
 
     def run(self) -> None:
         try:
-            self.result = self.spec.call(self.values, Progress(self.report))
+            if self.spec.streams:
+                # No live updates in the form: every item is shown once the function finishes.
+                # Items produced before a failure are kept, so they can be shown above the error.
+                self.result = []
+                for item in self.spec.iterate(self.values, Progress(self.report)):
+                    self.result.append(item)
+            else:
+                self.result = self.spec.call(self.values, Progress(self.report))
         except Exception as error:
             traceback.print_exc()
             self.error = f"{type(error).__name__}: {error}"
@@ -281,7 +288,8 @@ class WebApp:
         # Built once, so reloading a finished job's page shows the same result and download links.
         if job.result_html is None:
             if job.error is not None:
-                job.result_html = error_box(job.error)
+                partial = self.result_box(job.result) if job.result else ""
+                job.result_html = partial + error_box(job.error)
             else:
                 job.result_html = self.result_box(job.result, self.commands_html(job.spec, job.values))
         return self.form_page(job.spec, job.fields, result_html=job.result_html)

@@ -10,6 +10,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 - `--cors-origin ORIGIN` (repeatable) lets browser apps on the named origins call the REST API, with `Authorization` and `Content-Type` allowed. No CORS headers are sent without it, and a wildcard `*` is refused together with `--token-env` (#42).
 - `list[Literal[...]]`, `list[Enum]`, `list[date]` and `list[datetime]` parameters work in the CLI, web form, REST API and MCP tools. A list of choices is a set of checkboxes in the web form, and its JSON schema is an array with an `enum` on its items (#44).
+- Generator functions (`def ... yield` and `async def ... yield`) stream their output: one line per item on the CLI, newline-delimited JSON from the REST API, and a progress notification per item plus the full list as the result in MCP. The web form shows every item once the function finishes, and an exception halfway through ends the stream with a clear error in each interface (#71).
 - `Decimal` and `UUID` parameters are supported in every interface. Both travel as JSON strings, so a money value keeps its exact decimal form instead of a float's rounding. Non-finite values such as `NaN` and `Infinity` are refused with a clear error. Thanks to @Hadikashif456 (#62).
 - Each text result in the web form has a Copy button that copies the exact result text. Ctrl+Enter (Cmd+Enter on macOS) submits the form from any field, including list textareas. The page allows its one script by hash in the Content-Security-Policy, and the Copy button appears only when scripts run.
 

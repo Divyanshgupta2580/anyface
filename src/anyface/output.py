@@ -34,6 +34,13 @@ def to_jsonable(value: Any) -> Any:
     return str(value)
 
 
+def to_line(value: Any) -> str:
+    # One streamed item on one line: plain text as it is, everything else as compact JSON.
+    if isinstance(value, str):
+        return value
+    return json.dumps(to_jsonable(value), ensure_ascii=False)
+
+
 def to_text(value: Any) -> str | None:
     if value is None:
         return None
