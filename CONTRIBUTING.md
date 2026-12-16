@@ -56,6 +56,10 @@ CI runs the same checks on Python 3.10 to 3.14 on Linux, and on Windows and macO
 - Keep the core dependency-free. FastAPI and the MCP SDK are optional extras, imported only inside the adapters that need them.
 - Add a test only when it protects real behavior. No tests that just repeat the code.
 
+## Adding a tool to "Built with anyface"
+
+Built a tool with anyface? Add it to the "Built with anyface" list in the README by opening a pull request that adds one line at the end of the list, in the same format as the entries already there: the tool's name linked to where people can find it, the interfaces it uses (CLI, web form, REST API, MCP), and one line on what it does. Small scripts count too. Please don't use emojis. If you would rather not open a pull request, share the link and a one-line description in [Discussions](https://github.com/Tejo0507/anyface/discussions) instead.
+
 ## How the code is organized
 
 | File | Job |
