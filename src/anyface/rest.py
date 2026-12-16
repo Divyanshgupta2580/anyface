@@ -7,6 +7,7 @@ from typing import Any
 
 from anyface.output import to_jsonable
 from anyface.security import is_local, is_trusted_host, tokens_match, trusted_hosts, warn_if_public
+from anyface.server import RunningServer, bind_socket, start_uvicorn
 from anyface.spec import ConversionError, FunctionSpec
 
 INSTALL_HINT = 'The REST API needs extra packages. Install them with: pip install "anyface-py[api]"'
@@ -145,6 +146,24 @@ def serve_api(
     warn_if_public(host, "REST API", protected=token is not None)
     print(f"anyface: REST API running at http://{display_host(host)}:{port}  (docs at /docs, Ctrl+C to stop)")
     run_server(app, host, port, open_url=local_url(host, port) + "/docs" if open_browser else None)
+
+
+def start_api(
+    specs: list[FunctionSpec],
+    title: str,
+    host: str,
+    port: int,
+    token: str | None = None,
+) -> RunningServer:
+    from anyface.web import local_url
+
+    app = create_api(specs, title, bind_host=host, token=token)
+    sock = bind_socket(host, port)
+    warn_if_public(host, "REST API", protected=token is not None)
+    url = local_url(host, sock.getsockname()[1])
+    running = start_uvicorn(app, host, sock, url)
+    print(f"anyface: REST API running at {url}  (docs at /docs)")
+    return running
 
 
 def run_server(app: Any, host: str, port: int, open_url: str | None = None) -> None:

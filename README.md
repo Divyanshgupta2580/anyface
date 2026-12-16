@@ -249,6 +249,19 @@ def resize(...): ...
 app.run(["--web", "--port", "9000"])
 ```
 
+### In a notebook
+
+`app.run(["--web"])` blocks the cell until you interrupt the kernel. In Jupyter, use `serve()` instead: it starts the server in the background, prints the address and returns at once, so you can keep working while the form is up.
+
+```python
+server = app.serve(web=True, port=8000)
+server.url          # 'http://127.0.0.1:8000'
+# ... keep working in the notebook ...
+server.stop()       # frees the port, so serve() can be called again
+```
+
+`serve(api=True)` serves the REST API instead, and `serve(web=True, api=True)` serves both on one port, with the API under `/api`, just like `--web --api`. The same safety applies as on the command line: the server listens on `127.0.0.1` unless you pass `host=`, requests addressed to other hosts are rejected on a local bind, a public bind prints a warning, and `token_env="ANYFACE_TOKEN"` (or `token_env=True` for that default name) requires the token from that environment variable. Calling `serve()` on a port that is already taken raises a clear error instead of a traceback.
+
 ## `5` [Supported Types](#5-supported-types)
 
 | Type hint | CLI | Web form | REST API and MCP |

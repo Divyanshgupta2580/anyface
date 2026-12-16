@@ -6,6 +6,7 @@ from typing import Any
 
 from anyface.rest import create_api, run_server
 from anyface.security import warn_if_public
+from anyface.server import RunningServer, bind_socket, start_uvicorn
 from anyface.spec import FunctionSpec
 from anyface.web import (
     MAX_BODY_BYTES,
@@ -130,3 +131,31 @@ def serve_web_and_api(
         run_server(app, host, port, open_url=local_url(host, port) if open_browser else None)
     finally:
         web.close()
+
+
+def start_web_and_api(
+    specs: list[FunctionSpec],
+    title: str,
+    host: str,
+    port: int,
+    token: str | None = None,
+    command: Sequence[str] | None = None,
+    token_env: str | None = None,
+) -> RunningServer:
+    api = create_api(specs, title, bind_host=host, token=token)
+    # Bound first so the API address shown under web form results has the real port, even for port 0.
+    sock = bind_socket(host, port)
+    url = local_url(host, sock.getsockname()[1])
+    web = WebApp(
+        specs, title, bind_host=host, token=token, command=command, api_url=url + API_PREFIX, token_env=token_env
+    )
+    warn_if_public(host, "server for the web form and REST API", protected=token is not None)
+    try:
+        app = create_combined_app(web, api)
+    except BaseException:
+        sock.close()
+        web.close()
+        raise
+    running = start_uvicorn(app, host, sock, url, on_stop=web.close)
+    print(f"anyface: web form at {url}, REST API at {url}{API_PREFIX}/docs")
+    return running

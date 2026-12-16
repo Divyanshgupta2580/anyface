@@ -72,7 +72,8 @@ Built a tool with anyface? Add it to the "Built with anyface" list in the README
 | `schema.py` | JSON types shared by the REST and MCP adapters |
 | `security.py` | Host and origin checks, and the public-bind warning |
 | `launcher.py` | The `anyface script.py:func` command |
-| `app.py` | The `@anyface` decorator and `run()` |
+| `app.py` | The `@anyface` decorator, `run()` and `serve()` |
+| `server.py` | The background server handle `serve()` returns |
 
 A new interface is one new adapter that reads `FunctionSpec`. Nothing else has to change.
 

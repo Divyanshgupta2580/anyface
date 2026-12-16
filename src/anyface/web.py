@@ -36,6 +36,7 @@ from anyface.security import (
     trusted_hosts,
     warn_if_public,
 )
+from anyface.server import RunningServer, port_error
 from anyface.spec import ConversionError, FunctionSpec, Param, choice_label
 
 PAGE = Template(resources.files("anyface").joinpath("templates/page.html").read_text(encoding="utf-8"))
@@ -828,6 +829,36 @@ def check_port_free(host: str, port: int) -> None:
 
 def port_error(port: int, error: OSError) -> str:
     return f"anyface: can't use port {port} ({error.strerror}). Pick another one with --port."
+
+
+def start_web(
+    specs: list[FunctionSpec],
+    title: str,
+    host: str,
+    port: int,
+    token: str | None = None,
+    command: Sequence[str] | None = None,
+) -> RunningServer:
+    app = WebApp(specs, title, bind_host=host, token=token, command=command)
+    try:
+        server = ThreadingHTTPServer((host, port), make_handler(app))
+    except OSError as error:
+        app.close()
+        raise port_error(port, error) from None
+
+    warn_if_public(host, "web form", protected=token is not None)
+    url = local_url(host, server.server_address[1])
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
+    thread.start()
+    print(f"anyface: web form running at {url}")
+
+    def stop() -> None:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+        app.close()
+
+    return RunningServer(url, stop)
 
 
 def local_url(host: str, port: int) -> str:
