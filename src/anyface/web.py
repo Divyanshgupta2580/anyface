@@ -6,6 +6,8 @@ import hashlib
 import hmac
 import mimetypes
 import secrets
+import socket
+import sys
 import tempfile
 import threading
 import time
@@ -756,7 +758,7 @@ def serve_web(
         server = ThreadingHTTPServer((host, port), make_handler(app))
     except OSError as error:
         app.close()
-        raise SystemExit(f"anyface: can't use port {port} ({error.strerror}). Pick another one with --port.") from None
+        raise SystemExit(port_error(port, error)) from None
 
     warn_if_public(host, "web form", protected=token is not None)
     print(f"anyface: web form running at http://{display_host(host)}:{port}  (Ctrl+C to stop)")
@@ -772,6 +774,23 @@ def serve_web(
     finally:
         server.server_close()
         app.close()
+
+
+def check_port_free(host: str, port: int) -> None:
+    # uvicorn prints a raw bind error, and only after the "running at" line, so the API modes check first.
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            if sys.platform != "win32":
+                # Like uvicorn, so a port left in TIME_WAIT by a restart still counts as free.
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind((host, port))
+    except OSError as error:
+        raise SystemExit(port_error(port, error)) from None
+
+
+def port_error(port: int, error: OSError) -> str:
+    return f"anyface: can't use port {port} ({error.strerror}). Pick another one with --port."
 
 
 def local_url(host: str, port: int) -> str:

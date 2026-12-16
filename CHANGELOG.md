@@ -4,6 +4,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- `--api` and `--web --api` now print the same one-line message as `--web`, and exit with status 1, when the port is already taken, instead of printing the "running at" line and then uvicorn's raw bind error. `--host ::1 --api` also prints the address with brackets, like `http://[::1]:8000`. Thanks to @Wareeday (#88).
+
 ### Added
 - `Decimal` and `UUID` parameters are supported in every interface. Both travel as JSON strings, so a money value keeps its exact decimal form instead of a float's rounding. Non-finite values such as `NaN` and `Infinity` are refused with a clear error. Thanks to @Hadikashif456 (#62).
 - Each text result in the web form has a Copy button that copies the exact result text. Ctrl+Enter (Cmd+Enter on macOS) submits the form from any field, including list textareas. The page allows its one script by hash in the Content-Security-Policy, and the Copy button appears only when scripts run.

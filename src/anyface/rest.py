@@ -100,11 +100,12 @@ def serve_api(
     token: str | None = None,
     open_browser: bool = False,
 ) -> None:
-    from anyface.web import local_url
+    from anyface.web import check_port_free, display_host, local_url
 
+    check_port_free(host, port)
     app = create_api(specs, title, bind_host=host, token=token)
     warn_if_public(host, "REST API", protected=token is not None)
-    print(f"anyface: REST API running at http://{host}:{port}  (docs at /docs, Ctrl+C to stop)")
+    print(f"anyface: REST API running at http://{display_host(host)}:{port}  (docs at /docs, Ctrl+C to stop)")
     run_server(app, host, port, open_url=local_url(host, port) + "/docs" if open_browser else None)
 
 
