@@ -124,6 +124,12 @@ Fields = dict[str, list[str]]
 Files = dict[str, list[tuple[str, bytes]]]
 
 
+class FormServer(ThreadingHTTPServer):
+    # On Windows SO_REUSEADDR lets a second server bind a port that is already in use,
+    # so a taken port would never be reported there. Elsewhere it only skips TIME_WAIT.
+    allow_reuse_address = sys.platform != "win32"
+
+
 @dataclass
 class Response:
     status: int
@@ -793,10 +799,10 @@ def serve_web(
 ) -> None:
     app = WebApp(specs, title, bind_host=host, token=token, command=command)
     try:
-        server = ThreadingHTTPServer((host, port), make_handler(app))
+        server = FormServer((host, port), make_handler(app))
     except OSError as error:
         app.close()
-        raise SystemExit(port_error(port, error)) from None
+        raise SystemExit(port_message(port, error)) from None
 
     warn_if_public(host, "web form", protected=token is not None)
     print(f"anyface: web form running at http://{display_host(host)}:{port}  (Ctrl+C to stop)")
@@ -824,10 +830,10 @@ def check_port_free(host: str, port: int) -> None:
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind((host, port))
     except OSError as error:
-        raise SystemExit(port_error(port, error)) from None
+        raise SystemExit(port_message(port, error)) from None
 
 
-def port_error(port: int, error: OSError) -> str:
+def port_message(port: int, error: OSError) -> str:
     return f"anyface: can't use port {port} ({error.strerror}). Pick another one with --port."
 
 
@@ -841,7 +847,7 @@ def start_web(
 ) -> RunningServer:
     app = WebApp(specs, title, bind_host=host, token=token, command=command)
     try:
-        server = ThreadingHTTPServer((host, port), make_handler(app))
+        server = FormServer((host, port), make_handler(app))
     except OSError as error:
         app.close()
         raise port_error(port, error) from None

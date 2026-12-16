@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 - `--api` and `--web --api` now print the same one-line message as `--web`, and exit with status 1, when the port is already taken, instead of printing the "running at" line and then uvicorn's raw bind error. `--host ::1 --api` also prints the address with brackets, like `http://[::1]:8000`. Thanks to @Wareeday (#88).
+- On Windows, `--web` and `serve(web=True)` now report a port that is already in use. Python's HTTP server turns on `SO_REUSEADDR`, which on Windows lets a second server take a port that is already taken.
 
 ### Added
 - `--cors-origin ORIGIN` (repeatable) lets browser apps on the named origins call the REST API, with `Authorization` and `Content-Type` allowed. No CORS headers are sent without it, and a wildcard `*` is refused together with `--token-env` (#42).
