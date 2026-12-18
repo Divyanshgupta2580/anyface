@@ -17,7 +17,7 @@ USAGE = "\n".join(
     [
         "usage: anyface TARGET [ARGS...]",
         "       anyface TARGET --web | --api | --web --api | --mcp [--title TITLE] [--host HOST] [--port PORT]",
-        "                      [--token-env NAME] [--reload]",
+        "                      [--token-env NAME] [--reload] [--open]",
         "       anyface --version",
         "",
         "Turn functions in an existing file or module into a CLI, web form, REST API or MCP tool,",
@@ -77,6 +77,8 @@ def run_target(argv: list[str]) -> Any:
 
     # A reload restarts the whole launcher in a child, so the file is imported fresh each time.
     restart = [sys.executable, "-m", "anyface", target]
+    if title is not None:
+        restart.extend(["--title", title])
     script = Path(module.__file__) if getattr(module, "__file__", None) else None
     return app.run(rest, prog=f"anyface {target}", command=["anyface", target], restart=restart, script=script)
 

@@ -6,11 +6,16 @@ Questions and early ideas go in [Discussions](https://github.com/Tejo0507/anyfac
 
 ## Set up
 
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Tejo0507/anyface)
+Or skip the local setup: open the repo in GitHub Codespaces and the dev container installs everything for you.
+
+
 ```text
 git clone https://github.com/Tejo0507/anyface
 cd anyface
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"        # Windows: .venv\Scripts\pip install -e ".[dev]"
+.venv/bin/pre-commit install             # Windows: .venv\Scripts\pre-commit install
 ```
 
 ## Branches and commits
@@ -36,6 +41,12 @@ ruff check .
 ruff format .
 ```
 
+To run the tests with coverage and see which lines are missing, run:
+
+```text
+pytest -q --cov=anyface --cov-report=term-missing
+```
+
 CI runs the same checks on Python 3.10 to 3.14 on Linux, and on Windows and macOS.
 
 ## Code style
@@ -44,6 +55,10 @@ CI runs the same checks on Python 3.10 to 3.14 on Linux, and on Windows and macO
 - No docstrings in the library code. Add a short `#` comment only when the *why* isn't obvious.
 - Keep the core dependency-free. FastAPI and the MCP SDK are optional extras, imported only inside the adapters that need them.
 - Add a test only when it protects real behavior. No tests that just repeat the code.
+
+## Adding a tool to "Built with anyface"
+
+Built a tool with anyface? Add it to the "Built with anyface" list in the README by opening a pull request that adds one line at the end of the list, in the same format as the entries already there: the tool's name linked to where people can find it, the interfaces it uses (CLI, web form, REST API, MCP), and one line on what it does. Small scripts count too. Please don't use emojis. If you would rather not open a pull request, share the link and a one-line description in [Discussions](https://github.com/Tejo0507/anyface/discussions) instead.
 
 ## How the code is organized
 
@@ -57,7 +72,8 @@ CI runs the same checks on Python 3.10 to 3.14 on Linux, and on Windows and macO
 | `schema.py` | JSON types shared by the REST and MCP adapters |
 | `security.py` | Host and origin checks, and the public-bind warning |
 | `launcher.py` | The `anyface script.py:func` command |
-| `app.py` | The `@anyface` decorator and `run()` |
+| `app.py` | The `@anyface` decorator, `run()` and `serve()` |
+| `server.py` | The background server handle `serve()` returns |
 
 A new interface is one new adapter that reads `FunctionSpec`. Nothing else has to change.
 

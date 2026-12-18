@@ -1,7 +1,9 @@
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 from typing import Annotated, Literal, Optional
+from uuid import UUID
 
 import pytest
 
@@ -105,6 +107,32 @@ def test_datetime_fractional_seconds(fraction, suffix, microsecond, offset):
     assert value.utcoffset() == offset
 
 
+def test_decimal_and_uuid_parameters():
+    def charge(amount: Decimal, order_id: UUID) -> str:
+        return f"{amount} {order_id}"
+
+    params = {param.name: param for param in build_spec(charge).params}
+
+    assert params["amount"].kind == "decimal"
+    assert params["order_id"].kind == "uuid"
+    assert params["amount"].convert("19.99") == Decimal("19.99")
+    assert params["amount"].convert(0.1) == Decimal("0.1")
+
+    order_id = UUID("12345678-1234-5678-1234-567812345678")
+    assert params["order_id"].convert(str(order_id)) == order_id
+
+    with pytest.raises(ConversionError, match="amount"):
+        params["amount"].convert("lots")
+    with pytest.raises(ConversionError, match="amount"):
+        params["amount"].convert("NaN")
+    with pytest.raises(ConversionError, match="amount"):
+        params["amount"].convert("Infinity")
+    with pytest.raises(ConversionError, match="order_id"):
+        params["order_id"].convert("not-a-uuid")
+    with pytest.raises(ConversionError, match="order_id"):
+        params["order_id"].convert(123)
+
+
 def test_help_text_comes_from_google_and_numpy_docstrings():
     def google(width, height):
         pass
@@ -143,6 +171,88 @@ def test_unsupported_signatures_fail_early_with_a_clear_message():
         build_spec(star_args)
     with pytest.raises(UnsupportedTypeError, match="value"):
         build_spec(unknown_type)
+
+
+def test_tuples_and_sets_work_like_lists_and_keep_their_type():
+    def tag(names: set[str], sizes: tuple[int, ...] = (1,), codes: frozenset[float] | None = None):
+        pass
+
+    names, sizes, codes = build_spec(tag).params
+    assert [param.kind for param in (names, sizes, codes)] == ["list", "list", "list"]
+    assert names.convert(["a", "b", "a"]) == {"a", "b"}
+    assert sizes.convert(["3", "4"]) == (3, 4)
+    assert codes.convert([1.5]) == frozenset({1.5})
+
+    def fixed(point: tuple[int, int]):
+        pass
+
+    with pytest.raises(UnsupportedTypeError, match=r"tuple\[X, \.\.\.\]"):
+        build_spec(fixed)
+
+
+def test_dataclass_parameters_become_one_input_per_field():
+    from dataclasses import dataclass, field
+
+    @dataclass
+    class Size:
+        width: Annotated[int, "Width in pixels."]
+        height: int = 600
+        tags: list[str] = field(default_factory=list)
+
+    def resize(size: Size, margin: Size = Size(10, 20)):
+        pass
+
+    size, margin = build_spec(resize).params
+    assert size.kind == "model" and [f.name for f in size.fields] == ["width", "height", "tags"]
+    assert size.fields[0].help == "Width in pixels." and size.fields[0].required
+    assert [f.default for f in margin.fields] == [10, 20, []]
+
+    built = size.convert({"width": "800", "tags": ["a"]})
+    assert built == Size(800, 600, ["a"])
+    assert size.convert({"width": 1}).tags is not size.convert({"width": 1}).tags
+    assert margin.convert({"height": 5}) == Size(10, 5)
+    with pytest.raises(ConversionError, match=r"size\.width: this field is required"):
+        size.convert({"height": 1})
+    with pytest.raises(ConversionError, match=r"size\.width"):
+        size.convert({"width": "wide"})
+
+    @dataclass
+    class Box:
+        size: Size
+
+    def nested(box: Box):
+        pass
+
+    def clash(size: Size, size_width: int):
+        pass
+
+    with pytest.raises(UnsupportedTypeError, match="models inside models"):
+        build_spec(nested)
+    with pytest.raises(UnsupportedTypeError, match="--size-width"):
+        build_spec(clash)
+
+
+def test_a_progress_parameter_is_filled_in_and_never_an_input():
+    from anyface import Progress
+
+    seen = []
+
+    def crunch(count: int, progress: Progress) -> int:
+        for done in range(1, count + 1):
+            progress(done, count, f"step {done}")
+        return count
+
+    spec = build_spec(crunch)
+    assert [param.name for param in spec.params] == ["count"] and spec.progress_param == "progress"
+    assert spec.call({"count": 2}, Progress(lambda *update: seen.append(update))) == 2
+    assert seen == [(1, 2, "step 1"), (2, 2, "step 2")]
+    assert spec.call({"count": 1}) == 1
+
+    def positional(value: int, /):
+        pass
+
+    with pytest.raises(UnsupportedTypeError, match="positional-only"):
+        build_spec(positional)
 
 
 def test_async_functions_are_awaited():
@@ -189,3 +299,26 @@ def test_a_plain_string_wins_over_other_help_text():
         "From the object.",
         "From the documentation.",
     ]
+
+
+def test_lists_of_choices_and_dates():
+    def tag(
+        labels: list[Literal["bug", "docs", "feature"]],
+        colors: list[Color] = (Color.red,),
+        days: list[date] = (),
+        stamps: list[datetime] = (),
+    ):
+        pass
+
+    params = {param.name: param for param in build_spec(tag).params}
+    assert (params["labels"].item_kind, params["labels"].choice_labels) == ("choice", ["bug", "docs", "feature"])
+    assert (params["colors"].item_kind, params["colors"].choice_labels) == ("choice", ["red", "blue"])
+    assert (params["days"].item_kind, params["stamps"].item_kind) == ("date", "datetime")
+    assert params["labels"].convert(["bug", "docs"]) == ["bug", "docs"]
+    assert params["colors"].convert(["blue", Color.red]) == [Color.blue, Color.red]
+    assert params["days"].convert(["2026-12-08"]) == [date(2026, 12, 8)]
+    assert params["stamps"].convert(["2026-12-08T14:30Z"]) == [datetime(2026, 12, 8, 14, 30, tzinfo=timezone.utc)]
+    with pytest.raises(ConversionError, match="labels: 'nope' is not one of: bug, docs, feature"):
+        params["labels"].convert(["nope"])
+    with pytest.raises(ConversionError, match="days"):
+        params["days"].convert(["2026-12-08T14:30"])

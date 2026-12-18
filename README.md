@@ -116,7 +116,7 @@ ruff check .
 | `src/anyface/mcp_server.py` | The MCP server. |
 | `src/anyface/security.py` | Host and origin checks, and the warning for public addresses. |
 | `src/anyface/launcher.py` | The `anyface` command for serving existing scripts. |
-| `examples/` | Runnable demos: image resizing, CSV summaries and text tools. |
+| `examples/` | Runnable demos: image resizing, CSV summaries, text tools, a unit converter, QR codes, Markdown to HTML and an async page fetch. |
 | `tests/` | The test suite. |
 
 ## `4` [Usage](#4-usage)
@@ -126,17 +126,34 @@ ruff check .
 | Run with | Result |
 | --- | --- |
 | *(no flag)* | A command line. Required parameters are positional and the rest are `--options`. Booleans become `--flag` / `--no-flag`. Several functions become subcommands. |
-| `--web` | A web form. `Path` becomes a file upload and choices become dropdowns. Returned images show inline, and returned files can be downloaded. |
+| `--web` | A web form. `Path` becomes a file upload and choices become dropdowns. A returned `Path`, `bytes` or list of files can be downloaded, and images show inline. |
 | `--api` | A REST API. Each function becomes `POST /<function>` with a JSON body, and interactive docs are at `/docs`. |
 | `--mcp` | An MCP server over stdio, for Claude, Cursor and other MCP clients. |
 
-`--web` and `--api` also accept `--host` and `--port`. The default is `127.0.0.1:8000`.
+`--web` and `--api` also accept `--host` and `--port`. The default is `127.0.0.1:8000`. Add `--open` to open the web form, or the API docs for `--api` alone, in your browser once the server is listening.
 
 Use both flags, `--web --api`, to serve the form and the API from one process on one port. The form stays at `/` and the API moves under `/api`, with its docs at `/api/docs`.
 
 Under each result, the web form shows the same call as a command line, and as a `curl` request when the API is served too, so a run that worked in the browser can go straight into a script. With `--token-env`, the `curl` line reads the token from `$ANYFACE_TOKEN` and never shows it. Runs that uploaded a file skip both lines, because the file only exists on the server.
 
 Add `--reload` to `--web`, `--api` or both while you are building a tool. The server restarts on the same host, port and token whenever the script, or a `.py` file next to it, is saved. A save with a syntax error prints the error and waits for the next save instead of exiting. `--reload` does not work with `--mcp`, because MCP clients start and restart a stdio server themselves.
+
+### Streaming generator output
+
+A generator function streams each item as it is produced, which suits log tailers, batch jobs and token streams:
+
+```python
+from pathlib import Path
+
+from anyface import anyface
+
+@anyface
+def process(folder: Path):
+    for file in sorted(folder.iterdir()):
+        yield f"done: {file.name}"
+```
+
+`async def ... yield` works the same way. The CLI prints each item on its own line as soon as it arrives, the REST API streams newline-delimited JSON (`application/x-ndjson`, one `{"result": ...}` object per line), and MCP clients get each item as a progress notification and the full list as the result. The web form has no live updates, so it shows every item once the function finishes. If the function raises halfway through, the items already sent stay sent and the stream ends with a clear error: a message on stderr and exit status 1 on the CLI, an `{"error": ...}` line from the REST API, a tool error in MCP, and the partial output above the error in the web form.
 
 ### No-code mode
 
@@ -161,6 +178,14 @@ curl -X POST http://127.0.0.1:8000/resize \
 # {"result": "photo-400px.jpg"}
 ```
 
+A browser app on another origin, such as a React app on `localhost:5173`, can call the REST API when you name its origin with the repeatable `--cors-origin` option:
+
+```bash
+python app.py --api --cors-origin http://localhost:5173 --cors-origin https://myapp.example
+```
+
+Only the named origins get CORS headers, and `Authorization` and `Content-Type` are allowed so `--token-env` keeps working from the browser. Without the option no CORS headers are sent. A wildcard `*` is accepted only when no token is set.
+
 Both the web form and the REST API serve `GET /health` for Docker, Kubernetes and load balancer checks. It returns `{"status": "ok"}` with status 200, works with or without a token, and does not call any user function.
 
 ### Connecting an MCP client
@@ -177,6 +202,30 @@ For Claude Desktop, add the server to `claude_desktop_config.json`, using absolu
   }
 }
 ```
+
+**Claude Code** ([docs](https://code.claude.com/docs/en/mcp)) registers the server from the command line:
+
+```bash
+claude mcp add image-tools -- anyface /path/to/tools.py --mcp
+```
+
+**Cursor** ([docs](https://docs.cursor.com/context/model-context-protocol)) reads the same `mcpServers` block as Claude Desktop. Put it in `.cursor/mcp.json` in your project, or in `~/.cursor/mcp.json` to use it everywhere.
+
+**VS Code** ([docs](https://code.visualstudio.com/docs/copilot/customization/mcp-servers)) uses a `servers` key instead, in `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "image-tools": {
+      "type": "stdio",
+      "command": "anyface",
+      "args": ["/path/to/tools.py", "--mcp"]
+    }
+  }
+}
+```
+
+In every client, use absolute paths, and make sure the `anyface` command is on the `PATH` that the client starts with. If it is not, give the full path to it in `command`.
 
 ### Several functions in one file
 
@@ -201,6 +250,19 @@ def resize(...): ...
 app.run(["--web", "--port", "9000"])
 ```
 
+### In a notebook
+
+`app.run(["--web"])` blocks the cell until you interrupt the kernel. In Jupyter, use `serve()` instead: it starts the server in the background, prints the address and returns at once, so you can keep working while the form is up.
+
+```python
+server = app.serve(web=True, port=8000)
+server.url          # 'http://127.0.0.1:8000'
+# ... keep working in the notebook ...
+server.stop()       # frees the port, so serve() can be called again
+```
+
+`serve(api=True)` serves the REST API instead, and `serve(web=True, api=True)` serves both on one port, with the API under `/api`, just like `--web --api`. The same safety applies as on the command line: the server listens on `127.0.0.1` unless you pass `host=`, requests addressed to other hosts are rejected on a local bind, a public bind prints a warning, and `token_env="ANYFACE_TOKEN"` (or `token_env=True` for that default name) requires the token from that environment variable. Calling `serve()` on a port that is already taken raises a clear error instead of a traceback.
+
 ## `5` [Supported Types](#5-supported-types)
 
 | Type hint | CLI | Web form | REST API and MCP |
@@ -210,14 +272,55 @@ app.run(["--web", "--port", "9000"])
 | `Path` | file path | file upload | string path |
 | `datetime.date` | `2026-12-08` | date picker | string (`date`) |
 | `datetime.datetime` | `2026-12-08T14:30:00Z` | local date and time picker | string (`date-time`) |
+| `Decimal`, `UUID` | value | text box | string |
 | `Literal["a", "b"]` or an `Enum` | one of the choices | dropdown | enum |
 | `list[str]`, `list[int]`, `list[float]` | several values | one item per line | array |
+| `list[Literal[...]]`, `list[Enum]` | several choices | one checkbox per choice | array of enum |
+| `list[date]`, `list[datetime]` | several values | one item per line | array of string (`date` / `date-time`) |
 | `list[Path]` | several paths | multi-file upload | array of paths |
+| `tuple[X, ...]`, `set[X]`, `frozenset[X]` | like a list | like a list | array |
+| a dataclass or Pydantic model | `--size-width` per field | grouped fields | object |
 | `X \| None` or `Optional[X]` | optional | optional | nullable |
+
+A dataclass or Pydantic model parameter gets one input per field, and the function receives an instance of it:
+
+```python
+@dataclass
+class Size:
+    width: Annotated[int, "Width in pixels."]
+    height: int = 600
+
+@anyface
+def resize(image: Path, size: Size) -> Path: ...
+```
+
+On the command line each field is an option named after the parameter (`--size-width 800 --size-height 400`), the web form groups the fields under the parameter's name, and the REST API and MCP take a nested object (`{"size": {"width": 800}}`). Defaults come from the class, or from a default instance such as `size: Size = Size(800, 600)`. Pydantic validators and `__post_init__` checks run as usual, and their errors are shown like any other input error. Fields can use every type in the table except another model.
+
+Tuples and sets take the same values as a list, and the function gets back the type it asked for, so a `set[str]` drops repeated items. Fixed-length tuples such as `tuple[int, int]` are not supported yet.
 
 Datetimes are passed on with or without a timezone, as given. The web picker has no timezone, so it starts blank for a timezone-aware default, and a blank field uses that default.
 
 `async def` functions work in every interface. Parameters without a type hint are treated as `str`, or take the type of their default value.
+
+A function can return `bytes`, for an image or a PDF made in memory. The CLI writes them as they are when the output is redirected (`python app.py > out.png`), the web form offers them as a download, and the REST API and MCP send them as base64.
+
+### Progress for slow functions
+
+In the web form, a run that takes more than two seconds moves to a page that refreshes every second until the result is ready, so a slow function never looks stuck. To show real progress, give the function a parameter typed `Progress` and call it as the work goes on:
+
+```python
+from anyface import Progress, anyface
+
+@anyface
+def resize_all(folder: Path, width: int = 800, progress: Progress = Progress()) -> int:
+    images = sorted(folder.glob("*.jpg"))
+    for done, image in enumerate(images, start=1):
+        ...
+        progress(done, len(images), image.name)
+    return len(images)
+```
+
+anyface fills the parameter in, and it never shows up as an input. The web form shows a progress bar, the CLI prints each update to stderr, and MCP clients get progress notifications. The REST API ignores it. A plain `Progress()` default reports nowhere, so the function still works when you call it yourself.
 
 ### Help text
 
@@ -270,14 +373,35 @@ The full policy, and how to report a vulnerability privately, are in [SECURITY.m
 | | CLI | Web form | REST API | MCP | Works from plain type hints | Core dependencies |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: |
 | **anyface** | Yes | Yes | Yes | Yes | Yes | None |
-| Typer | Yes | — | — | — | Yes | A few |
-| FastAPI | — | — | Yes | — | Yes | Several |
-| MCP SDK / FastMCP | — | — | — | Yes | Yes | Several |
-| Gradio | — | Yes | Yes | Yes | No, you declare components | Many |
+| [Typer](https://typer.tiangolo.com) | Yes | — | — | — | Yes | A few |
+| [Click](https://click.palletsprojects.com) | Yes | — | — | — | No, you declare types in decorators | None |
+| [FastAPI](https://fastapi.tiangolo.com) | — | — | Yes | — | Yes | Several |
+| [MCP SDK / FastMCP](https://py.sdk.modelcontextprotocol.io/) | — | — | — | Yes | Yes | Several |
+| [Gradio](https://www.gradio.app/docs) | — | Yes | Yes | Yes | No, you declare components | Many |
+| [Streamlit](https://docs.streamlit.io) | — | Yes | Experimental | Experimental | No, you write the UI with `st.*` calls | Many |
 
-Gradio and Streamlit are the better choice for a custom-designed app. anyface is for making a function available everywhere with no interface code at all.
+Streamlit's agent API (its REST and MCP endpoints) is experimental and off by default. Turn it on with `server.enableAgentApi`.
 
-## `8` [FAQ](#8-faq)
+**When to use something else**
+
+- **Typer**: CLIs with nested subcommand groups. anyface makes each function one flat subcommand.
+- **Click**: CLIs that need fine control over options, prompts and command groups.
+- **FastAPI**: a full web service with its own routes, middleware and authentication.
+- **MCP SDK / FastMCP**: MCP servers that need resources or prompts, not only tools.
+- **Gradio**: ML demos with rich media, such as image, audio and video input and output.
+- **Streamlit**: data dashboards with charts and filters that change as people interact with them.
+
+## `8` [Built with anyface](#8-built-with-anyface)
+
+Tools people have made with anyface, starting with the examples in this repository:
+
+- [CSV summary](examples/csv_summary.py) (CLI, web form, REST API): summarizes each column of a CSV file, with the minimum, maximum and mean for number columns and a count of distinct values for the rest.
+- [Image resizer](examples/resize_image.py) (CLI, web form, MCP): resizes a picture to a chosen width, optionally converting it to black and white.
+- [Text tools](examples/text_tools.py) (CLI, web form): counts words, makes URL-friendly slugs and changes the case of lines of text, as three functions in one file.
+
+Built something with anyface? Open a pull request adding your tool to this list; small scripts count too. [CONTRIBUTING.md][contributing-link] explains how to add an entry.
+
+## `9` [FAQ](#9-faq)
 
 **Does my function change?**
 No. `@anyface` registers the function and returns it unchanged.
@@ -294,21 +418,23 @@ You get a clear error when the function is registered, naming the parameter and 
 **Can I deploy it publicly?**
 Yes, with `--token-env` and behind a TLS proxy, or on a VPN. See [Requiring a token](#requiring-a-token).
 
-## `9` [Roadmap](#9-roadmap)
+## `10` [Roadmap](#10-roadmap)
 
-- [ ] Pydantic models and dataclasses as parameters
-- [ ] Progress reporting for long-running functions in the web form
+- [x] Pydantic models and dataclasses as parameters
+- [x] Progress reporting for long-running functions in the web form
+- [ ] Enforce min, max and length limits from `Annotated` metadata (#16)
+- [ ] MCP over Streamable HTTP with `--mcp --http` (#17)
 - [x] Serving `--web` and `--api` from one process
 - [x] Optional token authentication for servers on public addresses
 
 Suggestions are welcome in [Issues][issues-link].
 
-## `10` [Contributing](#10-contributing)
+## `11` [Contributing](#11-contributing)
 
 Contributions of all kinds are welcome: bug reports, ideas, documentation and code.
 
 - **New here?** Issues labelled [good first issue][good-first-issue-link] are small, well-defined starting points.
-- **Want something bigger?** Issues labelled [help wanted][help-wanted-link] follow the [roadmap](#9-roadmap).
+- **Want something bigger?** Issues labelled [help wanted][help-wanted-link] follow the [roadmap](#10-roadmap).
 - **Have a question, or built something with anyface?** Start a thread in [Discussions][discussions-link].
 - **Found a bug or have a concrete feature request?** [Open an issue][new-issue-link].
 
